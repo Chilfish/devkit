@@ -8,6 +8,8 @@ This directory holds decisions and plans that are **not yet implemented**. Move 
 | [devkit-design.md](./devkit-design.md) | Draft (2026-11-19) | Package shape, public API, migration stages and acceptance criteria |
 | [oss-review-2026-11-20.md](./oss-review-2026-11-20.md) | Implemented (2026-11-20) | Independent review, findings and the execution backlog |
 | [concurrency-framework.md](./concurrency-framework.md) | Implemented (2026-11-23) | `./pipeline`: bounded concurrency, stage state machine, resume |
+| [interactive-cli.md](./interactive-cli.md) | Draft (2026-12-06) | Interactive command picker: palette, generated form, review-then-run |
+| [downstream-cli-adapter.md](./downstream-cli-adapter.md) | Draft (2026-12-06) | Decouple the CLI runtime from `DevkitConfig`; plain-text logger for non-dev-stack hosts |
 
 ## Conventions
 
