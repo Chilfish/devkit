@@ -8,8 +8,8 @@ Nine typed entries plus one executable entry. `package.json#exports` and `tests/
 |---|---|---|
 | `@chilfish/devkit` | `defineDevkit`, `DevkitConfig`, `DevkitConfigError`, pure helpers | neutral |
 | `@chilfish/devkit/shared` | `isLocalUrl`, `isLocalMode`, `parseEnvContent`, `upsertEnvValues`, `localPublicBase`, `localEndpoint`, `localBucket`, `parseDatabaseInfo` | neutral |
-| `@chilfish/devkit/cli` | `CommandSpec`, `CommandGroup`, `CommandContext`, `buildCli`, `runCli`, `describeCli`, `createLogger`, `requireEnv`, `requireEnvVar`, envelope and exit helpers | node |
-| `@chilfish/devkit/env` | `loadEnvFile`, `describeEnvironment`, `readEnvFile` | node |
+| `@chilfish/devkit/cli` | `CommandSpec`, `CommandGroup`, `CommandContext`, `buildCli`, `runCli`, `describeCli`, `createLogger`, `requireEnv`, `requireEnvVar`, `defineCliHost`, `CliHost`, `CliHostInput`, `CliHostError`, `completionScript`, `suggestCommands`, `runInteractive`, palette/compose helpers, prompt primitives, envelope and exit helpers | node |
+| `@chilfish/devkit/env` | `loadEnvFile`, `describeEnvironment`, `readEnvFile`, `EnvHost` | node |
 | `@chilfish/devkit/local` | `ensureDevServices` (with `databaseUrl` / `endpoint` overrides), `findProxyEntry`, Postgres / database / migration / env-file / proxy helpers | node |
 | `@chilfish/devkit/proxy` | `createProxyHandler`, `startProxy`, `parseBatchOptions`, `batchBeginStatement` (plus `ProxyPool` for tests) | Bun |
 | `@chilfish/devkit/storage` | `ensureSiloRunning`, `ensureLocalBucket`, `resolveSiloBinary`, `readLocalCredentials` | node |
@@ -41,9 +41,19 @@ import { isLocalMode, isLocalUrl } from '@chilfish/devkit/shared'
 import { buildCli, runCli, requireEnv } from '@chilfish/devkit/cli'
 ```
 
-`buildCli({ config, version, groups, rootCommands, labels })` returns a commander `Command`; `runCli(program, argv)` runs it and normalizes help/version/argument errors. Pass `labels.exitCodes` / `labels.globalOptions` to keep an existing `describe` contract in the host's language.
+`buildCli({ config, version, groups, rootCommands, labels, loadEnv, banner })` returns a commander `Command`; `runCli(program, argv)` runs it and normalizes help/version/argument errors. Pass `labels.exitCodes` / `labels.globalOptions` to keep an existing `describe` contract in the host's language.
+
+`config` is a `CliHost`: only `identity` is required, and `DevkitConfig` satisfies it structurally. `defineCliHost({ identity, env?, database?, storage? })` builds one for a host without the dev stack; it validates `identity` and the optional sections, and freezes the result (throwing `CliHostError` with a `field`).
+
+`loadEnv` (default `true`) and `banner` (default: same as `loadEnv`) only apply when the host declares `env`. Without it, no env file is read and `meta.mode` is `remote`.
+
+Always registered commands: `describe`, `interactive`, `completion <shell>`. `runCli` rewrites an empty argv to `interactive` only when `identity.interactive` is true, both streams are TTYs and `--no-input` is absent; otherwise a bare invocation prints help to stderr and exits 0 as before.
 
 `requireEnv(name, message?)` throws a plain `Error` (runtime exit code 1). Use `requireEnvVar` when a missing variable is a configuration error (exit code 3).
+
+Interactive and completion helpers are exported for hosts that want to embed them: `runInteractive(deps, { reader, terminal })`, `paletteEntries`, `paletteLabel`, `optionToken`, `requiredInputs`, `composeArgv`, `formatCommandLine`, `completionScript(shell, description)`, `suggestCommands(input, description)`, plus the prompt primitives `select` / `text` / `confirm` / `withPrompt` / `canPrompt` / `PromptCancel` and the `Key` / `KeyReader` / `Terminal` types.
+
+`createLogger` takes `format: 'compact' | 'plain'` (default `compact`, unchanged), plus `timeZone`, `color` and `fileDir` for the `plain` daily file.
 
 ## Env
 
@@ -52,6 +62,8 @@ import { loadEnvFile, describeEnvironment } from '@chilfish/devkit/env'
 ```
 
 `loadEnvFile({ config, cwd?, log? })` fills `process.env` from `env.file` and then from the mode file (`<file>.dev` when the local flag is on, `<file>.prod` when it is off). A missing mode file is skipped, later files override earlier ones, and variables already in the process environment always win.
+
+`config` may be a full `DevkitConfig` or an `EnvHost`: `env` is required, `database` and `storage` are optional. Without `database`, no local database/proxy defaults are applied; without `storage`, no public base is derived. `describeEnvironment` reports the mode alone in that case.
 
 ## Local
 

@@ -2,6 +2,25 @@
 
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [SemVer](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- `./cli`: interactive command picker. `buildCli` registers `interactive`; `identity.interactive` opens it on a bare invocation. Palette (subsequence filter over ids and descriptions) → generated form for required arguments and options → prints the composed command line, then runs it by re-entering `buildCli` + `runCli`. No child process, no new dependency; requires a TTY and refuses `--json` / `--no-input`.
+- `./cli`: `completion <bash|zsh|fish>` prints a shell completion script generated from the same command tree as `describe`.
+- `./cli`: unknown commands print the closest command ids on stderr before exiting 2.
+- `./cli`: `--no-input` global switch, exposed as `ctx.noInput`. It also blocks the picker.
+- `./cli`: `defineCliHost`, `CliHost`, `CliHostInput` and `CliHostError`. The runtime now depends only on this narrow interface, which `DevkitConfig` satisfies structurally; hosts without the dev stack get the machine contract without a database or env layer.
+- `./cli`: `buildCli({ loadEnv, banner })` switches. A host without `env` skips env loading and the banner automatically and reports `meta.mode` as `remote`.
+- `./cli`: `createLogger({ format: 'plain', timeZone, color, fileDir })`. `plain` prints `time [LEVEL] [tag] message` and writes the same line to `logs/<tag>/<date>.log` by default.
+- `./env`: `EnvHost` type; `loadEnvFile` and `describeEnvironment` accept a host with optional `database` / `storage`.
+- `describe`: options gain `required`, `variadic`, `negate` and `attributeName` (additive).
+
+### Changed
+
+- `identity` accepts `interactive` (default `false`), so no existing host changes behaviour until it opts in.
+- The `compact` logger format and the existing `describe` fields are unchanged.
+
 ## 0.2.0
 
 ### Added

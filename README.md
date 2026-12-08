@@ -10,6 +10,8 @@ One source, many consumers. Project differences are injected through a single `d
 - **Environment files, not suffixed keys** — `.env` plus `.env.dev` / `.env.prod` selected by the local flag; the same key holds a different value per environment.
 - **Configuration only** — names, file paths, database URLs, buckets and dev servers come from `defineDevkit`.
 - **Machine contract** — `--json` emits a one-line envelope, exit codes are fixed, logs go to stderr, and `describe` prints the whole command tree.
+- **Pick, don't remember** — `interactive` filters the command tree, asks only the missing parameters and prints the full command line before running it; `completion` emits bash/zsh/fish scripts from the same tree.
+- **Host-agnostic runtime** — the CLI depends on a narrow `CliHost`, so a project without a database or env layer reuses the envelope, exit codes and `describe` through `defineCliHost`.
 - **Local stack** — one command starts Postgres, creates the database, applies migrations, starts the `/sql` proxy and SILO, then reuses them on the next run. `dev status` reports the current state without changing anything.
 - **Concurrent batch work** — a stage runner with bounded concurrency, worker threads for CPU-bound items, a strict state machine and resumable snapshots.
 - **Runtime boundaries** — only `.` and `./shared` are platform-neutral; Node and Bun capabilities live in subpath entries.
@@ -89,8 +91,10 @@ await runCli(buildCli({ config: devkit, version, groups }), process.argv.slice(2
 | `dev storage` | Start SILO and prepare the bucket |
 | `dev status` | Report Postgres, proxy and SILO state without changing anything |
 | `describe` | Print the command tree as JSON (`--json` wraps it in the envelope) |
+| `interactive` | Pick a command, fill in its parameters, review the command line, then run it (TTY only) |
+| `completion <shell>` | Print a bash / zsh / fish completion script |
 
-Every command accepts `--json`, `--quiet`, `--dry-run`, `--log-level` and `--log-file`.
+Every command accepts `--json`, `--quiet`, `--dry-run`, `--log-level`, `--log-file` and `--no-input`.
 
 ## Repository scripts
 

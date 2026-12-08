@@ -10,6 +10,7 @@
 | `identity.description` | yes | — | Root command description |
 | `identity.helpHint` | no | `bun run <name>` | Next step shown in error hints |
 | `identity.jsonEnvVar` | no | — | Implicit JSON switch |
+| `identity.interactive` | no | `false` | Open the picker on a bare invocation (TTY only) |
 | `env.file` | no | `.env` | Base env file relative to the repository root; `<file>.dev` / `<file>.prod` are layered on top |
 | `env.localFlag` | no | `LOCAL` | Master switch variable name |
 | `database.localUrl` | yes | — | Must point at localhost / 127.0.0.1 / [::1] |
