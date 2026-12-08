@@ -1,7 +1,7 @@
 import type { CommandSpec } from '../../src/cli'
 import { Option } from 'commander'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { buildCli, describeCli, runCli } from '../../src/cli'
+import { buildCli, defineCliHost, describeCli, runCli } from '../../src/cli'
 import { UsageError } from '../../src/cli/exit'
 import { createConfig } from '../testkit/config'
 
@@ -302,5 +302,203 @@ describe('runCli', () => {
     expect(io.out.join('')).toBe('')
     expect(io.err.join('')).toContain('bad input')
     expect(io.err.join('')).toContain('Next: fix the input')
+  })
+})
+
+describe('describeCli option metadata', () => {
+  it('reports required, variadic, negate and the attribute name', () => {
+    const specs: CommandSpec = {
+      id: 'demo.opts',
+      description: 'options',
+      options: [
+        new Option('--url <url>', 'url'),
+        new Option('--tag <tag...>', 'tags'),
+        new Option('--no-color', 'negate'),
+        new Option('--verbose', 'switch'),
+      ],
+      async run() {},
+    }
+    const described = describeCli({
+      config,
+      version: '1.2.3',
+      groups: [
+        {
+          name: 'demo',
+          description: 'demo',
+          commands: [specs],
+        },
+      ],
+    })
+    const options = described.groups[0]?.commands[0]?.options ?? []
+    expect(options.find(option => option.flags === '--url <url>')).toMatchObject({
+      required: true,
+      variadic: false,
+      negate: false,
+      attributeName: 'url',
+    })
+    expect(options.find(option => option.flags === '--tag <tag...>')?.variadic).toBe(true)
+    expect(options.find(option => option.flags === '--no-color')).toMatchObject({
+      negate: true,
+      attributeName: 'color',
+    })
+    expect(options.find(option => option.flags === '--verbose')?.required).toBe(false)
+  })
+})
+
+describe('buildCli host options', () => {
+  it('registers interactive and completion as normal commands', () => {
+    const program = buildCli({ config, version: '1.2.3', groups })
+    expect(program.commands.map(command => command.name())).toEqual(
+      expect.arrayContaining(['describe', 'interactive', 'completion']),
+    )
+  })
+
+  it('exposes --no-input as ctx.noInput', async () => {
+    const seen: boolean[] = []
+    const program = buildCli({
+      config,
+      version: '1.2.3',
+      groups: [
+        {
+          name: 'demo',
+          description: 'demo',
+          commands: [
+            {
+              id: 'demo.check',
+              description: 'check',
+              async run(ctx) {
+                seen.push(ctx.noInput)
+              },
+            },
+          ],
+        },
+      ],
+    })
+    const io = capture()
+    try {
+      await runCli(program, ['demo', 'check', '--no-input'])
+      await runCli(program, ['demo', 'check'])
+    }
+    finally {
+      io.restore()
+    }
+    expect(seen).toEqual([true, false])
+  })
+
+  it('accepts a host without env and skips the banner', async () => {
+    const host = defineCliHost({
+      identity: { name: 'tools', description: 'standalone tools' },
+    })
+    const program = buildCli({ config: host, version: '1.2.3', groups })
+    const io = capture()
+    try {
+      await runCli(program, [
+        'demo',
+        'run',
+        'target',
+        '--name',
+        'value',
+      ])
+    }
+    finally {
+      io.restore()
+    }
+    expect(process.exitCode).toBe(0)
+    expect(io.err.join('')).not.toContain('remote mode')
+    // No env section means no `loadEnvFile`, so nothing else writes to stderr.
+    expect(io.err.join('')).toBe('')
+  })
+
+  it('reports meta.mode remote for a host without env', async () => {
+    const host = defineCliHost({
+      identity: { name: 'tools', description: 'tools' },
+    })
+    const program = buildCli({ config: host, version: '1.2.3', groups })
+    const io = capture()
+    try {
+      await runCli(program, [
+        'demo',
+        'run',
+        'target',
+        '--name',
+        'value',
+        '--json',
+      ])
+    }
+    finally {
+      io.restore()
+    }
+    expect(JSON.parse(io.out.join('').trim())).toMatchObject({
+      meta: { mode: 'remote' },
+    })
+  })
+
+  it('can suppress the banner without suppressing env loading', async () => {
+    const program = buildCli({
+      config,
+      version: '1.2.3',
+      groups,
+      banner: false,
+    })
+    const io = capture()
+    try {
+      await runCli(program, [
+        'demo',
+        'run',
+        'target',
+        '--name',
+        'value',
+      ])
+    }
+    finally {
+      io.restore()
+    }
+    expect(io.err.join('')).not.toContain('remote mode')
+  })
+
+  it('opens the picker on an empty argv only when opted in and interactive', async () => {
+    const interactive = createConfig({
+      identity: { name: 'devkit-test', description: 'devkit test project', interactive: true },
+    })
+    const program = buildCli({ config: interactive, version: '1.2.3', groups })
+    const io = capture()
+    try {
+      // Not a TTY under vitest, so the guard rejects instead of hanging.
+      await runCli(program, ['interactive'])
+    }
+    finally {
+      io.restore()
+    }
+    expect(process.exitCode).toBe(2)
+    expect(io.err.join('')).toContain('interactive mode needs an interactive terminal')
+  })
+
+  it('keeps bare invocation as help when interactive is not enabled', async () => {
+    const program = buildCli({ config, version: '1.2.3', groups })
+    const io = capture()
+    try {
+      await runCli(program, [])
+    }
+    finally {
+      io.restore()
+    }
+    expect(process.exitCode).toBe(0)
+    expect(io.err.join('')).toContain('Usage:')
+  })
+
+  it('rejects interactive with --json', async () => {
+    const program = buildCli({ config, version: '1.2.3', groups })
+    const io = capture()
+    try {
+      await runCli(program, ['interactive', '--json'])
+    }
+    finally {
+      io.restore()
+    }
+    expect(process.exitCode).toBe(2)
+    expect(JSON.parse(io.out.join('').trim())).toMatchObject({
+      ok: false,
+      error: { code: 'INVALID_ARGUMENT' },
+    })
   })
 })

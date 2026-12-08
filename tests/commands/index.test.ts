@@ -20,6 +20,7 @@ function context(overrides: Partial<CommandContext> = {}): CommandContext {
     }),
     dryRun: true,
     json: false,
+    noInput: false,
     requireString: () => '',
     integer: (_name, fallback) => fallback,
     flag: () => false,

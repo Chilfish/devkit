@@ -112,6 +112,41 @@ describe.skipIf(!bunAvailable)('example CLI', () => {
     expect(JSON.parse(result.stdout)).toMatchObject({ ok: true, command: 'dev.db' })
   })
 
+  it('prints a completion script to stdout', () => {
+    const result = run(['completion', 'bash'])
+    expect(result.status).toBe(0)
+    expect(result.stdout).toContain('_devkit_example_complete()')
+    expect(result.stdout).toContain('dev) opts=')
+  })
+
+  it('rejects an unknown completion shell with exit code 2', () => {
+    const result = run(['completion', 'powershell'])
+    expect(result.status).toBe(2)
+    expect(result.stderr).toContain('completion needs a shell')
+  })
+
+  it('refuses to start the picker without a TTY', () => {
+    // spawnSync pipes stdio, so the picker must refuse rather than hang.
+    const result = run(['interactive'])
+    expect(result.status).toBe(2)
+    expect(result.stderr).toContain('needs an interactive terminal')
+  })
+
+  it('describes the new option metadata', () => {
+    const result = run(['describe'])
+    expect(result.status).toBe(0)
+    const described = JSON.parse(result.stdout) as {
+      groups: { commands: { id: string, options: Record<string, unknown>[] }[] }[]
+    }
+    const db = described.groups[0]?.commands.find(command => command.id === 'dev.db')
+    expect(db?.options[0]).toMatchObject({
+      required: true,
+      variadic: false,
+      negate: false,
+      attributeName: 'url',
+    })
+  })
+
   it('starts a working local setup from the committed template', () => {
     copyFileSync(join(root, '.env.example'), join(cwd, '.env'))
     try {

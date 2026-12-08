@@ -1,12 +1,15 @@
-import type { DevkitConfig } from '../index'
 import type { CommandResult, EnvelopeError } from './envelope'
+import type { CliHost } from './host'
 import type { Logger, LogLevel } from './logger'
 import { Command, CommanderError, Help, Option } from 'commander'
 import { describeEnvironment, loadEnvFile } from '../env/index'
 import { isLocalMode } from '../shared/index'
+import { completionScript, suggestCommands } from './completion'
 import { buildEnvelope, serializeEnvelope } from './envelope'
 import { CliError, EXIT_CODES, UsageError } from './exit'
+import { runInteractive } from './interactive'
 import { createLogger } from './logger'
+import { canPrompt, withPrompt } from './prompt'
 
 /** commander ships English help titles; replace them with a consistent set. */
 const HELP_TITLES: Record<string, string> = {
@@ -87,6 +90,8 @@ export interface CommandContext {
   dryRun: boolean
   /** JSON output mode. */
   json: boolean
+  /** `--no-input`: the command must not prompt. */
+  noInput: boolean
   /** Read a required string option; throws UsageError when missing or empty. */
   requireString: (name: string) => string
   /** Read an integer option with a lower bound. */
@@ -105,15 +110,28 @@ export interface CommandGroup {
 }
 
 export interface BuildCliOptions {
-  config: DevkitConfig
+  /**
+   * What the runtime needs from the host.
+   *
+   * `DevkitConfig` satisfies this, so dev-stack hosts pass `defineDevkit(...)`
+   * unchanged; a host without the dev stack passes `defineCliHost(...)`.
+   */
+  config: CliHost
   version: string
   groups?: CommandGroup[]
   rootCommands?: CommandSpec[]
   /** Override describe labels so hosts can keep their existing language. */
   labels?: CliLabels
+  /**
+   * Load `config.env` files before each command. Defaults to true; ignored when
+   * the host declares no `env` section.
+   */
+  loadEnv?: boolean
+  /** Print the mode banner before each command. Defaults to `loadEnv`. */
+  banner?: boolean
 }
 
-type RuntimeFlag = 'json' | 'quiet' | 'dryRun' | 'logLevel' | 'logFile'
+type RuntimeFlag = 'json' | 'quiet' | 'dryRun' | 'logLevel' | 'logFile' | 'input'
 
 const GLOBAL_OPTION_KEYS = new Set<RuntimeFlag>([
   'json',
@@ -121,6 +139,7 @@ const GLOBAL_OPTION_KEYS = new Set<RuntimeFlag>([
   'dryRun',
   'logLevel',
   'logFile',
+  'input',
 ])
 
 interface GlobalValues {
@@ -129,9 +148,11 @@ interface GlobalValues {
   dryRun: boolean
   logLevel: LogLevel
   logFile?: string
+  /** `--no-input`: commands must not prompt. */
+  noInput: boolean
 }
 
-function readGlobal(command: Command, config: DevkitConfig): GlobalValues {
+function readGlobal(command: Command, config: CliHost): GlobalValues {
   const options = command.optsWithGlobals() as Record<string, unknown>
   const level = options.logLevel
   if (level !== undefined && level !== 'debug' && level !== 'info' && level !== 'warn' && level !== 'error') {
@@ -150,7 +171,24 @@ function readGlobal(command: Command, config: DevkitConfig): GlobalValues {
     logFile: typeof options.logFile === 'string'
       ? options.logFile
       : undefined,
+    noInput: readNoInput(command),
   }
+}
+
+/**
+ * `--no-input` resolves per level, but `optsWithGlobals()` lets an ancestor's
+ * default (`input: true`) clobber a child's parsed `false`. Scan the chain and
+ * let any explicit `--no-input` win.
+ */
+function readNoInput(command: Command): boolean {
+  let cursor: Command | undefined = command
+  while (cursor) {
+    const own = cursor.opts() as Record<string, unknown>
+    if (own.input === false)
+      return true
+    cursor = cursor.parent ?? undefined
+  }
+  return false
 }
 
 function addGlobalOptions(command: Command): Command {
@@ -160,6 +198,7 @@ function addGlobalOptions(command: Command): Command {
     .addOption(new Option('--dry-run', 'read-only: no database, object-storage or local file writes'))
     .addOption(new Option('--log-level <level>', 'log level: debug / info / warn / error (default info)'))
     .addOption(new Option('--log-file <path>', 'append logs to a file as NDJSON'))
+    .addOption(new Option('--no-input', 'never prompt; interactive mode is unavailable in scripts and CI'))
 }
 
 /** Remaining options after dropping global ones, passed to `run` as command options. */
@@ -179,7 +218,7 @@ function kebab(name: string): string {
 }
 
 function createContext(
-  config: DevkitConfig,
+  config: CliHost,
   spec: CommandSpec,
   command: Command,
   globals: GlobalValues,
@@ -199,6 +238,7 @@ function createContext(
     log,
     dryRun: globals.dryRun,
     json: globals.json,
+    noInput: globals.noInput,
     requireString(name) {
       const value = options[name]
       if (typeof value !== 'string' || value.length === 0) {
@@ -272,16 +312,18 @@ function toEnvelopeError(error: unknown): { payload: EnvelopeError, exitCode: nu
   }
 }
 
-function buildMeta(config: DevkitConfig, globals: GlobalValues, version: string, startTime: number): {
+function buildMeta(config: CliHost, globals: GlobalValues, version: string, startTime: number): {
   mode: 'local' | 'remote'
   durationMs: number
   dryRun: boolean
   version: string
 } {
+  // A host without an env layer has no local flag, so it is always "remote".
+  const mode = config.env && isLocalMode(process.env, config.env.localFlag)
+    ? 'local'
+    : 'remote'
   return {
-    mode: isLocalMode(process.env, config.env.localFlag)
-      ? 'local'
-      : 'remote',
+    mode,
     durationMs: Date.now() - startTime,
     dryRun: globals.dryRun,
     version,
@@ -343,9 +385,10 @@ function interceptProcessExit(): () => void {
 function attachRunner(
   command: Command,
   spec: CommandSpec,
-  config: DevkitConfig,
+  config: CliHost,
   version: string,
   startTime: number,
+  behavior: { loadEnv: boolean, banner: boolean },
 ): Command {
   command.action(async (...actionArgs: unknown[]) => {
     const self = actionArgs[actionArgs.length - 1] as Command
@@ -364,9 +407,15 @@ function attachRunner(
       return
     }
 
-    loadEnvFile({ config, log: false })
-    if (!globals.json)
-      ctx.log.info(describeEnvironment(process.env, config))
+    // Only a host that declared `env` has anything to load; without it the
+    // process environment is used as-is and the banner would be meaningless.
+    const envHost = config.env
+      ? { ...config, env: config.env }
+      : null
+    if (envHost && behavior.loadEnv)
+      loadEnvFile({ config: envHost, log: false })
+    if (envHost && behavior.banner && !globals.json)
+      ctx.log.info(describeEnvironment(process.env, envHost))
 
     const restoreConsole = globals.json
       ? redirectConsoleToStderr()
@@ -437,8 +486,9 @@ function attachRunner(
 export function registerCommand(
   parent: Command,
   spec: CommandSpec,
-  config: DevkitConfig,
+  config: CliHost,
   version: string,
+  behavior: { loadEnv: boolean, banner: boolean } = { loadEnv: true, banner: true },
 ): Command {
   const startTime = Date.now()
   const name = spec.id.split('.').at(-1) ?? spec.id
@@ -458,7 +508,22 @@ export function registerCommand(
       command.argument(`[${argument.name}]`, argument.description)
     else command.argument(`<${argument.name}>`, argument.description)
   }
-  return attachRunner(command, spec, config, version, startTime)
+  return attachRunner(command, spec, config, version, startTime, behavior)
+}
+
+export interface DescribeOption {
+  flags: string
+  description: string
+  default?: unknown
+  choices?: string[]
+  /** The option takes a value, so a picker must ask for one. */
+  required: boolean
+  /** `<v...>`: the option accepts repeated values. */
+  variadic: boolean
+  /** `--no-x`: a boolean switch that clears a default-true value. */
+  negate: boolean
+  /** Commander's option key (`--log-level` → `logLevel`). */
+  attributeName: string
 }
 
 export interface DescribeCommand {
@@ -466,7 +531,7 @@ export interface DescribeCommand {
   description: string
   details?: string
   examples?: string[]
-  options: { flags: string, description: string, default?: unknown, choices?: string[] }[]
+  options: DescribeOption[]
   arguments: { name: string, description: string, required: boolean }[]
 }
 
@@ -505,6 +570,10 @@ export function describeCli(options: BuildCliOptions): CliDescription {
       ...(option.argChoices
         ? { choices: option.argChoices }
         : {}),
+      required: option.required,
+      variadic: option.variadic,
+      negate: option.negate,
+      attributeName: option.attributeName(),
     })),
     arguments: (spec.arguments ?? []).map(argument => ({
       name: argument.name,
@@ -540,11 +609,38 @@ export function describeCli(options: BuildCliOptions): CliDescription {
   }
 }
 
+/**
+ * Per-program metadata `runCli` needs but commander cannot carry: whether a
+ * bare invocation should open the picker, and the tree used for suggestions.
+ */
+interface ProgramMeta {
+  options: BuildCliOptions
+  /** Open the picker when argv is empty. */
+  bareInteractive: boolean
+}
+
+const PROGRAM_META = new WeakMap<Command, ProgramMeta>()
+
 /** Build the whole CLI tree. */
 export function buildCli(options: BuildCliOptions): Command {
+  const program = createProgram(options, { picker: true, completion: true })
+  const config = options.config
+  PROGRAM_META.set(program, {
+    options,
+    bareInteractive: config.identity.interactive === true,
+  })
+  return program
+}
+
+/** Build the tree without the picker, used when the picker re-enters the runtime. */
+function createProgram(options: BuildCliOptions, extras: { picker: boolean, completion: boolean }): Command {
   const { config, version } = options
   const groups = options.groups ?? []
   const rootCommands = options.rootCommands ?? []
+  const behavior = {
+    loadEnv: options.loadEnv !== false,
+    banner: options.banner ?? options.loadEnv !== false,
+  }
 
   const program = new Command()
   program
@@ -567,15 +663,89 @@ export function buildCli(options: BuildCliOptions): Command {
       ctx.log.output(JSON.stringify(described, null, 2))
       return {}
     },
-  }, config, version)
+  }, config, version, behavior)
+
+  if (extras.completion) {
+    registerCommand(program, {
+      id: 'completion',
+      description: 'print a shell completion script generated from the command tree',
+      details: 'Install it where the shell looks for completions:\n'
+        + `  ${config.identity.helpHint} completion bash > ~/.local/share/bash-completion/completions/${config.identity.name}\n`
+        + `  ${config.identity.helpHint} completion zsh > "\${fpath[1]}/_${config.identity.name}"\n`
+        + `  ${config.identity.helpHint} completion fish > ~/.config/fish/completions/${config.identity.name}.fish`,
+      examples: [`${config.identity.helpHint} completion zsh`],
+      arguments: [
+        { name: 'shell', description: 'bash, zsh or fish' },
+      ],
+      async run(ctx) {
+        const shell = ctx.args[0]
+        if (shell !== 'bash' && shell !== 'zsh' && shell !== 'fish') {
+          throw new UsageError(`completion needs a shell: bash, zsh or fish, received ${shell ?? '(nothing)'}`, {
+            context: { shell },
+          })
+        }
+        ctx.log.output(completionScript(shell, describeCli(options)))
+        return {}
+      },
+    }, config, version, behavior)
+  }
+
+  if (extras.picker) {
+    registerCommand(program, {
+      id: 'interactive',
+      description: 'pick a command from a filtered list, fill in its parameters, then run it',
+      details: 'Requires an interactive terminal. The composed command line is printed before it runs, '
+        + 'so the next invocation can be typed directly. Esc cancels without running anything.',
+      examples: [config.identity.helpHint],
+      async run(ctx) {
+        if (ctx.json) {
+          throw new UsageError('interactive mode writes a terminal UI and cannot run with --json', {
+            hint: `Use ${config.identity.helpHint} describe --json to enumerate commands instead`,
+          })
+        }
+        if (ctx.noInput) {
+          throw new UsageError('interactive mode is disabled by --no-input', {
+            hint: `Run ${config.identity.helpHint} --help to list commands`,
+          })
+        }
+        if (!canPrompt()) {
+          throw new UsageError('interactive mode needs an interactive terminal', {
+            hint: `Run ${config.identity.helpHint} --help to list commands`,
+          })
+        }
+        const description = describeCli(options)
+        const executed = await withPrompt((reader, terminal) => runInteractive({
+          description,
+          binary: config.identity.name,
+          async execute(argv) {
+            // A fresh program per submission: commander does not document
+            // re-parsing the same instance, and this keeps the normal path.
+            const child = createProgram(options, { picker: false, completion: false })
+            await runCli(child, argv)
+          },
+        }, { reader, terminal }))
+
+        // The child run wrote `process.exitCode`; carry it out of this command
+        // instead of letting the runner overwrite it with 0.
+        const code = process.exitCode
+        return executed
+          ? {
+              exitCode: typeof code === 'number'
+                ? code
+                : EXIT_CODES.ok,
+            }
+          : { exitCode: EXIT_CODES.ok }
+      },
+    }, config, version, behavior)
+  }
 
   for (const group of groups) {
     const groupCommand = program.command(group.name).description(group.description)
     applySharedSettings(groupCommand)
-    for (const spec of group.commands) registerCommand(groupCommand, spec, config, version)
+    for (const spec of group.commands) registerCommand(groupCommand, spec, config, version, behavior)
   }
 
-  for (const spec of rootCommands) registerCommand(program, spec, config, version)
+  for (const spec of rootCommands) registerCommand(program, spec, config, version, behavior)
 
   return program
 }
@@ -586,14 +756,27 @@ export function buildCli(options: BuildCliOptions): Command {
  * commander would call `process.exit` by default; here:
  * - `--help` / `--version`: exit 0;
  * - unknown command / unknown option / missing argument: exit 2, hint on stderr.
+ *
+ * A bare invocation opens the picker only when the host opted in, both streams
+ * are TTYs and no global switch disables interaction; otherwise today's
+ * behaviour (concise help on stderr, exit 0) is preserved.
  */
 export async function runCli(program: Command, argv: string[]): Promise<void> {
   program.commands.forEach((command) => {
     if (command.name() === 'help')
       command.description('show help for a command')
   })
+
+  const meta = PROGRAM_META.get(program)
+  const noInput = argv.includes('--no-input')
+  const effectiveArgv = argv.length === 0 && meta
+    ? (meta.bareInteractive && canPrompt() && !noInput
+        ? ['interactive']
+        : argv)
+    : argv
+
   try {
-    await program.parseAsync(argv, { from: 'user' })
+    await program.parseAsync(effectiveArgv, { from: 'user' })
   }
   catch (error) {
     if (error instanceof CommanderError) {
@@ -601,6 +784,15 @@ export async function runCli(program: Command, argv: string[]): Promise<void> {
       if (helpCodes.has(error.code)) {
         process.exitCode = EXIT_CODES.ok
         return
+      }
+      if (error.code === 'commander.unknownCommand' && meta) {
+        const rejected = effectiveArgv.find(argument => !argument.startsWith('-'))
+        const suggestions = rejected
+          ? suggestCommands(rejected, describeCli(meta.options))
+          : []
+        if (suggestions.length > 0) {
+          process.stderr.write(`Next: did you mean ${suggestions.join(' / ')}?\n`)
+        }
       }
       process.exitCode = EXIT_CODES.usage
       return

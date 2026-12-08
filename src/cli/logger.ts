@@ -1,6 +1,6 @@
 import type { LogLike } from '../shared/index'
 import { appendFileSync, mkdirSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error'
 
@@ -17,6 +17,17 @@ const LEVEL_LABEL: Record<LogLevel, string> = {
   error: 'ERROR',
 }
 
+/** Single level-to-colour map, shared by the console and file writers. */
+const LEVEL_COLOR: Record<LogLevel, string> = {
+  debug: '\u001B[90m',
+  info: '\u001B[36m',
+  warn: '\u001B[33m',
+  error: '\u001B[31m',
+}
+const COLOR_RESET = '\u001B[0m'
+
+export type LogFormat = 'compact' | 'plain'
+
 export interface LoggerOptions {
   /** Log prefix, usually the command id. */
   name: string
@@ -26,8 +37,23 @@ export interface LoggerOptions {
   quiet?: boolean
   /** Append NDJSON lines (object per line with time and level). */
   file?: string
+  /**
+   * Append plain-text lines to `logs/<name>/<date>.log` by default.
+   *
+   * Only used by `plain`; `compact` keeps the explicit `file` NDJSON behaviour.
+   */
+  fileDir?: string
   /** Drop `output()`. The runtime owns stdout in `--json` mode. */
   silentOutput?: boolean
+  /**
+   * `compact` (default) prints `[name] INFO msg`; `plain` prints
+   * `YYYY-MM-DD HH:mm:ss [INFO] [name] msg` and writes the same line to a file.
+   */
+  format?: LogFormat
+  /** Timestamp zone for `plain`. Defaults to the host's local zone. */
+  timeZone?: 'local' | 'utc'
+  /** Force ANSI colour on or off. Defaults to a TTY + `NO_COLOR` check. */
+  color?: boolean
   /** Injected writer, for tests. */
   write?: (stream: 'out' | 'err', line: string) => void
 }
@@ -46,6 +72,40 @@ function defaultWrite(stream: 'out' | 'err', line: string): void {
   else process.stdout.write(`${line}\n`)
 }
 
+function detectColor(): boolean {
+  if (process.env.NO_COLOR !== undefined)
+    return false
+  if (process.env.TERM === 'dumb')
+    return false
+  return Boolean(process.stderr.isTTY)
+}
+
+function pad(value: number): string {
+  return String(value).padStart(2, '0')
+}
+
+/** `YYYY-MM-DD HH:mm:ss` in the requested zone; no milliseconds. */
+function formatTimestamp(date: Date, zone: 'local' | 'utc'): string {
+  if (zone === 'utc') {
+    return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`
+      + ` ${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}:${pad(date.getUTCSeconds())}`
+  }
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+    + ` ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
+
+/** `YYYY-MM-DD` in the requested zone, used for the daily file name. */
+function formatDate(date: Date, zone: 'local' | 'utc'): string {
+  if (zone === 'utc')
+    return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
+/** A child logger name (`a/b`) becomes a single directory segment (`a-b`). */
+function nameSegment(name: string): string {
+  return name.replace(/[\\/]+/g, '-')
+}
+
 /**
  * Create a command logger.
  *
@@ -56,8 +116,82 @@ export function createLogger(options: LoggerOptions): Logger {
   const { name } = options
   const threshold = LEVEL_RANK[options.level ?? 'info']
   const write = options.write ?? defaultWrite
+  const format = options.format ?? 'compact'
+  const zone = options.timeZone ?? 'local'
+  const color = options.color ?? detectColor()
   const file = options.file
+  const fileDir = options.fileDir
   let fileReady = false
+
+  function paint(level: LogLevel, label: string): string {
+    return color
+      ? `${LEVEL_COLOR[level]}${label}${COLOR_RESET}`
+      : label
+  }
+
+  /** Line written to stderr; `plain` and `compact` differ only here. */
+  function consoleLine(level: LogLevel, message: string, fields?: Record<string, unknown>): string {
+    const suffix = fields && Object.keys(fields).length > 0
+      ? ` ${JSON.stringify(fields)}`
+      : ''
+    if (format === 'plain')
+      return `${formatTimestamp(new Date(), zone)} ${paint(level, `[${LEVEL_LABEL[level]}]`)} [${name}] ${message}${suffix}`
+
+    const prefix = level === 'info'
+      ? `[${name}]`
+      : `[${name}] ${LEVEL_LABEL[level]}`
+    return `${prefix} ${message}${suffix}`
+  }
+
+  /** The same content without ANSI, for the file. */
+  function fileLine(level: LogLevel, message: string, fields?: Record<string, unknown>): string {
+    const suffix = fields && Object.keys(fields).length > 0
+      ? ` ${JSON.stringify(fields)}`
+      : ''
+    return `${formatTimestamp(new Date(), zone)} [${LEVEL_LABEL[level]}] [${name}] ${message}${suffix}`
+  }
+
+  /** Resolve the file for a line: an explicit path, or `fileDir/<name>/<date>.log`. */
+  function filePath(now: Date): string | undefined {
+    if (file)
+      return file
+    if (fileDir)
+      return join(resolve(fileDir), nameSegment(name), `${formatDate(now, zone)}.log`)
+    return undefined
+  }
+
+  function appendLine(now: Date, content: string): void {
+    const path = filePath(now)
+    if (!path)
+      return
+    try {
+      if (!fileReady) {
+        mkdirSync(dirname(path), { recursive: true })
+        fileReady = true
+      }
+      appendFileSync(path, `${content}\n`, 'utf8')
+    }
+    catch {
+      // Log write failures must not change the command result.
+    }
+  }
+
+  function writeFile(level: LogLevel, message: string, fields?: Record<string, unknown>): void {
+    const now = new Date()
+    if (!filePath(now))
+      return
+    // NDJSON is the documented `file` contract; `plain` keeps one line format.
+    const content = format === 'compact' && file
+      ? JSON.stringify({
+          time: now.toISOString(),
+          level,
+          name,
+          message,
+          ...fields,
+        })
+      : fileLine(level, message, fields)
+    appendLine(now, content)
+  }
 
   function emit(level: LogLevel, message: string, fields?: Record<string, unknown>): void {
     if (options.quiet && LEVEL_RANK[level] < LEVEL_RANK.warn)
@@ -65,36 +199,9 @@ export function createLogger(options: LoggerOptions): Logger {
     if (LEVEL_RANK[level] < threshold)
       return
 
-    const prefix = level === 'info'
-      ? `[${name}]`
-      : `[${name}] ${LEVEL_LABEL[level]}`
-    const suffix = fields && Object.keys(fields).length > 0
-      ? ` ${JSON.stringify(fields)}`
-      : ''
-    write('err', `${prefix} ${message}${suffix}`)
+    write('err', consoleLine(level, message, fields))
 
-    if (file) {
-      try {
-        if (!fileReady) {
-          mkdirSync(dirname(file), { recursive: true })
-          fileReady = true
-        }
-        appendFileSync(
-          file,
-          `${JSON.stringify({
-            time: new Date().toISOString(),
-            level,
-            name,
-            message,
-            ...fields,
-          })}\n`,
-          'utf8',
-        )
-      }
-      catch {
-        // Log write failures must not change the command result.
-      }
-    }
+    writeFile(level, message, fields)
   }
 
   return {
@@ -108,7 +215,20 @@ export function createLogger(options: LoggerOptions): Logger {
         return
       if (threshold > LEVEL_RANK.info)
         return
-      write('err', message)
+      const now = new Date()
+      write('err', format === 'plain'
+        ? `${formatTimestamp(now, zone)} [${name}] ${message}`
+        : message)
+      if (filePath(now)) {
+        appendLine(now, format === 'compact' && file
+          ? JSON.stringify({
+              time: now.toISOString(),
+              level: 'info',
+              name,
+              message,
+            })
+          : `${formatTimestamp(now, zone)} [${name}] ${message}`)
+      }
     },
     output: (message) => {
       if (options.silentOutput)

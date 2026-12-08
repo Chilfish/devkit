@@ -15,6 +15,8 @@ export interface DevkitIdentityConfig {
   helpHint?: string
   /** Implicit JSON switch, e.g. `YMMT_JSON`. */
   jsonEnvVar?: string
+  /** Launch the interactive picker on a bare invocation. Defaults to false. */
+  interactive?: boolean
 }
 
 export interface DevkitEnvConfig {
@@ -85,6 +87,7 @@ export interface DevkitConfig {
     readonly description: string
     readonly helpHint: string
     readonly jsonEnvVar?: string
+    readonly interactive?: boolean
   }
   readonly env: {
     readonly file: string
@@ -207,6 +210,9 @@ export function defineDevkit(input: DevkitConfigInput): DevkitConfig {
       helpHint,
       ...(jsonEnvVar
         ? { jsonEnvVar }
+        : {}),
+      ...(input.identity?.interactive === true
+        ? { interactive: true }
         : {}),
     },
     env: { file, localFlag },

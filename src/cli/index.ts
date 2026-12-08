@@ -1,9 +1,25 @@
+export { completionScript, suggestCommands } from './completion'
+export type { CompletionShell } from './completion'
 export { buildEnvelope, serializeEnvelope } from './envelope'
 export type { CommandResult, Envelope, EnvelopeError, EnvelopeMeta } from './envelope'
 export { CliError, ConfigError, EXIT_CODES, requireEnv, requireEnvVar, UsageError } from './exit'
 export type { CliErrorOptions, ExitCode } from './exit'
+export { CliHostError, defineCliHost } from './host'
+export type { CliHost, CliHostInput } from './host'
+export {
+  composeArgv,
+  formatCommandLine,
+  optionToken,
+  paletteEntries,
+  paletteLabel,
+  requiredInputs,
+  runInteractive,
+} from './interactive'
+export type { FormAnswer, InteractiveDeps, PaletteEntry, PromptApi } from './interactive'
 export { createLogger } from './logger'
-export type { Logger, LoggerOptions, LogLevel } from './logger'
+export type { LogFormat, Logger, LoggerOptions, LogLevel } from './logger'
+export { canPrompt, PromptCancel } from './prompt'
+export type { Key, KeyReader, Terminal } from './prompt'
 export { buildCli, describeCli, registerCommand, runCli } from './runtime'
 export type {
   BuildCliOptions,
@@ -13,4 +29,5 @@ export type {
   CommandGroup,
   CommandSpec,
   DescribeCommand,
+  DescribeOption,
 } from './runtime'

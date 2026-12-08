@@ -7,6 +7,7 @@ export const devkit = defineDevkit({
     description: 'devkit example project',
     helpHint: 'bun examples/cli.ts',
     jsonEnvVar: 'DEVKIT_EXAMPLE_JSON',
+    interactive: true,
   },
   env: { file: '.env' },
   database: {

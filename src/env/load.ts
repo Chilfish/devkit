@@ -11,6 +11,27 @@ import {
   parseEnvContent,
 } from '../shared/index'
 
+/**
+ * The env layer only needs the file names plus optional addressing sections.
+ *
+ * `DevkitConfig` satisfies this; a host without a database or storage layer
+ * passes only `env` and gets file layering with no derived local defaults.
+ */
+export interface EnvHost {
+  readonly env: {
+    readonly file: string
+    readonly localFlag: string
+  }
+  readonly database?: {
+    readonly localUrl: string
+    readonly proxyEndpoint: string
+  }
+  readonly storage?: {
+    readonly bucket?: string
+    readonly publicBaseEnv?: string
+  }
+}
+
 /** Read an environment file without writing to `process.env`. */
 export function readEnvFile(path: string): Record<string, string> {
   return parseEnvContent(readFileSync(path, 'utf8'))
@@ -32,17 +53,21 @@ function readIfExists(path: string): Record<string, string> {
 /**
  * One-line description of where this run reads and writes: mode, database host
  * and name, storage address. Only addressing information, never credentials.
+ *
+ * A host without `database` / `storage` reports the mode alone.
  */
-export function describeEnvironment(env: Record<string, string | undefined>, config: DevkitConfig): string {
+export function describeEnvironment(env: Record<string, string | undefined>, config: EnvHost | DevkitConfig): string {
   const flag = config.env.localFlag
   const local = isLocalMode(env, flag)
   const databaseUrl = local && !isLocalUrl(env.DATABASE_URL)
-    ? config.database.localUrl
+    ? config.database?.localUrl
     : env.DATABASE_URL
   const database = parseDatabaseInfo(databaseUrl)
 
   const storage = local
-    ? `local storage ${localPublicBase(localEndpoint(env), localBucket(env, config.storage.bucket))}`
+    ? config.storage
+      ? `local storage ${localPublicBase(localEndpoint(env), localBucket(env, config.storage.bucket))}`
+      : null
     : env.R2_BUCKET
       ? `R2 storage ${env.R2_BUCKET}`
       : null
@@ -61,7 +86,7 @@ export function describeEnvironment(env: Record<string, string | undefined>, con
 }
 
 export interface LoadEnvOptions {
-  config: DevkitConfig
+  config: EnvHost | DevkitConfig
   /** Repository root. Defaults to the current working directory. */
   cwd?: string
   /** Print the environment banner to stderr. The CLI sets false and logs it itself. */
@@ -113,12 +138,15 @@ export function loadEnvFile(options: LoadEnvOptions): void {
 }
 
 /** With the local flag on, force database, proxy and media URLs back to this machine. */
-function applyLocalDefaults(config: DevkitConfig): void {
-  if (!isLocalUrl(process.env.DATABASE_URL))
-    process.env.DATABASE_URL = config.database.localUrl
-  if (!isLocalUrl(process.env.NEON_HTTP_ENDPOINT))
-    process.env.NEON_HTTP_ENDPOINT = config.database.proxyEndpoint
-  if (config.storage.publicBaseEnv) {
+function applyLocalDefaults(config: EnvHost | DevkitConfig): void {
+  const database = config.database
+  if (database) {
+    if (!isLocalUrl(process.env.DATABASE_URL))
+      process.env.DATABASE_URL = database.localUrl
+    if (!isLocalUrl(process.env.NEON_HTTP_ENDPOINT))
+      process.env.NEON_HTTP_ENDPOINT = database.proxyEndpoint
+  }
+  if (config.storage?.publicBaseEnv) {
     process.env[config.storage.publicBaseEnv] = localPublicBase(
       localEndpoint(process.env),
       localBucket(process.env, config.storage.bucket),
