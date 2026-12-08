@@ -8,7 +8,7 @@ Nine typed entries plus one executable entry. `package.json#exports` and `tests/
 |---|---|---|
 | `@chilfish/devkit` | `defineDevkit`, `DevkitConfig`, `DevkitConfigError`, pure helpers | neutral |
 | `@chilfish/devkit/shared` | `isLocalUrl`, `isLocalMode`, `parseEnvContent`, `upsertEnvValues`, `localPublicBase`, `localEndpoint`, `localBucket`, `parseDatabaseInfo` | neutral |
-| `@chilfish/devkit/cli` | `CommandSpec`, `CommandGroup`, `CommandContext`, `buildCli`, `runCli`, `describeCli`, `createLogger`, `requireEnv`, `requireEnvVar`, `defineCliHost`, `CliHost`, `CliHostInput`, `CliHostError`, `completionScript`, `suggestCommands`, `runInteractive`, palette/compose helpers, prompt primitives, envelope and exit helpers | node |
+| `@chilfish/devkit/cli` | `CommandSpec`, `CommandGroup`, `CommandContext`, `buildCli`, `runCli`, `describeCli`, `createLogger`, `requireEnv`, `requireEnvVar`, `defineCliHost`, `CliHost`, `CliHostInput`, `CliHostError`, `completionScript`, `suggestCommands`, `runInteractive`, palette/compose helpers, prompt primitives, envelope and exit helpers (full list in `src/cli/index.ts`) | node |
 | `@chilfish/devkit/env` | `loadEnvFile`, `describeEnvironment`, `readEnvFile`, `EnvHost` | node |
 | `@chilfish/devkit/local` | `ensureDevServices` (with `databaseUrl` / `endpoint` overrides), `findProxyEntry`, Postgres / database / migration / env-file / proxy helpers | node |
 | `@chilfish/devkit/proxy` | `createProxyHandler`, `startProxy`, `parseBatchOptions`, `batchBeginStatement` (plus `ProxyPool` for tests) | Bun |
@@ -51,9 +51,9 @@ Always registered commands: `describe`, `interactive`, `completion <shell>`. `ru
 
 `requireEnv(name, message?)` throws a plain `Error` (runtime exit code 1). Use `requireEnvVar` when a missing variable is a configuration error (exit code 3).
 
-Interactive and completion helpers are exported for hosts that want to embed them: `runInteractive(deps, { reader, terminal })`, `paletteEntries`, `paletteLabel`, `optionToken`, `requiredInputs`, `composeArgv`, `formatCommandLine`, `completionScript(shell, description)`, `suggestCommands(input, description)`, plus the prompt primitives `select` / `text` / `confirm` / `withPrompt` / `canPrompt` / `PromptCancel` and the `Key` / `KeyReader` / `Terminal` types.
+Interactive and completion helpers are exported for hosts that want to embed them: `runInteractive(deps, io?)` (io is optional; without it a real raw-mode reader is created), `paletteEntries`, `paletteLabel`, `optionToken`, `requiredInputs`, `composeArgv`, `formatCommandLine`, `completionScript(shell, description)`, `suggestCommands(input, description)`. The prompt primitives `select` / `text` / `confirm` / `withPrompt` / `canPrompt` / `PromptCancel` and the `Key` / `KeyReader` / `Terminal` types are exported too, so a host can build its own flow.
 
-`createLogger` takes `format: 'compact' | 'plain'` (default `compact`, unchanged), plus `timeZone`, `color` and `fileDir` for the `plain` daily file.
+`createLogger` takes `format: 'compact' | 'plain'` (default `compact`, unchanged), plus `timeZone`, `color` and `fileDir` for the `plain` daily file. `plain` defaults `fileDir` to `logs`; pass `fileDir: false` to disable the file.
 
 ## Env
 

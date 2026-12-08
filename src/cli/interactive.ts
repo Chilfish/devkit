@@ -9,7 +9,7 @@ import type { KeyReader, Terminal } from './prompt'
  * normal path instead of duplicating them here.
  */
 import type { CliDescription, DescribeCommand } from './runtime'
-import { clamp, confirm, PromptCancel, select, subsequence, text } from './prompt'
+import { clamp, confirm, PromptCancel, select, subsequence, text, withPrompt } from './prompt'
 
 /** Commands the picker must not offer: they are how you navigate, not what you run. */
 const INTERNAL_COMMANDS = new Set([
@@ -147,17 +147,28 @@ export interface InteractiveDeps {
   terminal?: Pick<Terminal, 'write' | 'columns'>
 }
 
+export interface InteractiveIo {
+  reader: KeyReader
+  terminal: Terminal
+}
+
 /**
  * Walk the three steps and run the chosen command.
  *
  * Returns `false` when the user cancelled before executing anything, so the
  * caller can turn that into exit code 0 without a stack trace.
+ *
+ * `io` is optional: without it a real raw-mode key reader is used, so a host can
+ * call `runInteractive(deps)` directly without importing prompt internals.
  */
-export async function runInteractive(deps: InteractiveDeps, io: { reader: KeyReader, terminal: Terminal }): Promise<boolean> {
+export async function runInteractive(deps: InteractiveDeps, io?: InteractiveIo): Promise<boolean> {
   const prompts = deps.prompt ?? defaultPrompt
   const entries = paletteEntries(deps.description)
   if (entries.length === 0)
     return false
+
+  if (!io)
+    return withPrompt((reader, terminal) => runInteractive(deps, { reader, terminal }))
 
   const { reader, terminal } = io
 

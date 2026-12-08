@@ -118,7 +118,7 @@ Every `--json` run writes exactly one line to stdout:
 | Format | Console line | File |
 |---|---|---|
 | `compact` (default) | `[dev.db] INFO message` | NDJSON, only with an explicit `file` |
-| `plain` | `2026-12-06 12:34:56 [INFO] [dev.db] message` | `logs/<name>/<date>.log` by default, same line format |
+| `plain` | `2026-12-06 12:34:56 [INFO] [dev.db] message` | `logs/<name>/<date>.log` by default (opt out with `fileDir: false`), same line format |
 
 `plain` also takes `timeZone: 'local' | 'utc'` and `color`. Level-to-colour mapping lives in one table, so the console and the file never drift. A child logger (`db` → `db/ingest`) writes to one directory segment (`logs/db-ingest/`).
 
@@ -129,6 +129,8 @@ bun run ymmt describe
 ```
 
 Prints the configured name, version, exit codes, global options and the full command tree as pretty JSON. `describe` is a normal command: `describe --json` returns the same tree in `data` inside the one-line envelope, with `meta` and exit codes like every other command.
+
+The tree includes the runtime's own commands (`describe`, `completion`, `interactive`) and the `--no-input` global option, because they come from the same spec list that registers them — an agent bootstrapping from `describe` sees exactly what exists.
 
 Each described option carries four fields beyond `flags` / `description`, so a consumer can build a form without parsing flag strings:
 

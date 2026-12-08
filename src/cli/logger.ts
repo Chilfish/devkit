@@ -38,11 +38,12 @@ export interface LoggerOptions {
   /** Append NDJSON lines (object per line with time and level). */
   file?: string
   /**
-   * Append plain-text lines to `logs/<name>/<date>.log` by default.
+   * Directory for the daily plain-text file.
    *
-   * Only used by `plain`; `compact` keeps the explicit `file` NDJSON behaviour.
+   * `plain` defaults to `logs`; `compact` writes only when `file` is given.
+   * Pass `false` to disable the file entirely.
    */
-  fileDir?: string
+  fileDir?: string | false
   /** Drop `output()`. The runtime owns stdout in `--json` mode. */
   silentOutput?: boolean
   /**
@@ -120,7 +121,13 @@ export function createLogger(options: LoggerOptions): Logger {
   const zone = options.timeZone ?? 'local'
   const color = options.color ?? detectColor()
   const file = options.file
-  const fileDir = options.fileDir
+  // `plain` is the "log to a file" format, so its daily file is on unless the
+  // caller opts out; `compact` stays write-on-explicit-path.
+  const fileDir = options.fileDir === false
+    ? undefined
+    : options.fileDir ?? (format === 'plain' && !file
+      ? 'logs'
+      : undefined)
   let fileReady = false
 
   function paint(level: LogLevel, label: string): string {
@@ -215,20 +222,11 @@ export function createLogger(options: LoggerOptions): Logger {
         return
       if (threshold > LEVEL_RANK.info)
         return
-      const now = new Date()
+      // Console only: a closing summary is not a log record and must not change
+      // `--log-file` contents. Use `info()` when a line belongs in the file.
       write('err', format === 'plain'
-        ? `${formatTimestamp(now, zone)} [${name}] ${message}`
+        ? `${formatTimestamp(new Date(), zone)} [${name}] ${message}`
         : message)
-      if (filePath(now)) {
-        appendLine(now, format === 'compact' && file
-          ? JSON.stringify({
-              time: now.toISOString(),
-              level: 'info',
-              name,
-              message,
-            })
-          : `${formatTimestamp(now, zone)} [${name}] ${message}`)
-      }
     },
     output: (message) => {
       if (options.silentOutput)

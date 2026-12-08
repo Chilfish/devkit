@@ -9,7 +9,7 @@ import { buildEnvelope, serializeEnvelope } from './envelope'
 import { CliError, EXIT_CODES, UsageError } from './exit'
 import { runInteractive } from './interactive'
 import { createLogger } from './logger'
-import { canPrompt, withPrompt } from './prompt'
+import { canPrompt } from './prompt'
 
 /** commander ships English help titles; replace them with a consistent set. */
 const HELP_TITLES: Record<string, string> = {
@@ -550,6 +550,97 @@ export interface CliLabels {
   globalOptions?: { flags: string, description: string }[]
 }
 
+/**
+ * Commands the runtime registers itself.
+ *
+ * `describe` and `describeCli` read this same list, so the tree a consumer
+ * bootstraps from always matches the commands that actually exist.
+ */
+function builtinSpecs(options: BuildCliOptions): CommandSpec[] {
+  const config = options.config
+  return [
+    {
+      id: 'describe',
+      description: 'print the full command tree as JSON so agents can bootstrap without reading source',
+      async run(ctx) {
+        const described = describeCli(options)
+        if (ctx.json)
+          return { data: described }
+        ctx.log.output(JSON.stringify(described, null, 2))
+        return {}
+      },
+    },
+    {
+      id: 'completion',
+      description: 'print a shell completion script generated from the command tree',
+      details: 'Install it where the shell looks for completions:\n'
+        + `  ${config.identity.helpHint} completion bash > ~/.local/share/bash-completion/completions/${config.identity.name}\n`
+        + `  ${config.identity.helpHint} completion zsh > "\${fpath[1]}/_${config.identity.name}"\n`
+        + `  ${config.identity.helpHint} completion fish > ~/.config/fish/completions/${config.identity.name}.fish`,
+      examples: [`${config.identity.helpHint} completion zsh`],
+      arguments: [
+        { name: 'shell', description: 'bash, zsh or fish' },
+      ],
+      async run(ctx) {
+        const shell = ctx.args[0]
+        if (shell !== 'bash' && shell !== 'zsh' && shell !== 'fish') {
+          throw new UsageError(`completion needs a shell: bash, zsh or fish, received ${shell ?? '(nothing)'}`, {
+            context: { shell },
+          })
+        }
+        ctx.log.output(completionScript(shell, describeCli(options)))
+        return {}
+      },
+    },
+    {
+      id: 'interactive',
+      description: 'pick a command from a filtered list, fill in its parameters, then run it',
+      details: 'Requires an interactive terminal. The composed command line is printed before it runs, '
+        + 'so the next invocation can be typed directly. Esc cancels without running anything.',
+      examples: [config.identity.helpHint],
+      async run(ctx) {
+        if (ctx.json) {
+          throw new UsageError('interactive mode writes a terminal UI and cannot run with --json', {
+            hint: `Use ${config.identity.helpHint} describe --json to enumerate commands instead`,
+          })
+        }
+        if (ctx.noInput) {
+          throw new UsageError('interactive mode is disabled by --no-input', {
+            hint: `Run ${config.identity.helpHint} --help to list commands`,
+          })
+        }
+        if (!canPrompt()) {
+          throw new UsageError('interactive mode needs an interactive terminal', {
+            hint: `Run ${config.identity.helpHint} --help to list commands`,
+          })
+        }
+        const description = describeCli(options)
+        const executed = await runInteractive({
+          description,
+          binary: config.identity.name,
+          async execute(argv) {
+            // A fresh program per submission: commander does not document
+            // re-parsing the same instance, and this keeps the normal path.
+            const child = createProgram(options, { picker: false, completion: false })
+            await runCli(child, argv)
+          },
+        })
+
+        // The child run wrote `process.exitCode`; carry it out of this command
+        // instead of letting the runner overwrite it with 0.
+        const code = process.exitCode
+        return executed
+          ? {
+              exitCode: typeof code === 'number'
+                ? code
+                : EXIT_CODES.ok,
+            }
+          : { exitCode: EXIT_CODES.ok }
+      },
+    },
+  ]
+}
+
 /** Structured command-tree description shared by the `describe` command and doc generation. */
 export function describeCli(options: BuildCliOptions): CliDescription {
   const toDescribed = (spec: CommandSpec): DescribeCommand => ({
@@ -597,10 +688,14 @@ export function describeCli(options: BuildCliOptions): CliDescription {
       { flags: '--dry-run', description: 'read-only: no database, object-storage or local file writes' },
       { flags: '--log-level <level>', description: 'debug / info / warn / error (default info)' },
       { flags: '--log-file <path>', description: 'append logs to a file as NDJSON' },
+      { flags: '--no-input', description: 'never prompt; interactive mode is unavailable in scripts and CI' },
       { flags: '-h, --help', description: 'show help' },
       { flags: '-V, --version', description: 'show version' },
     ],
-    commands: (options.rootCommands ?? []).map(toDescribed),
+    commands: [
+      ...builtinSpecs(options),
+      ...(options.rootCommands ?? []),
+    ].map(toDescribed),
     groups: (options.groups ?? []).map(group => ({
       name: group.name,
       description: group.description,
@@ -651,93 +746,16 @@ function createProgram(options: BuildCliOptions, extras: { picker: boolean, comp
   applySharedSettings(program)
   program.enablePositionalOptions()
 
-  // Registered as a normal command so `describe --json` uses the same envelope,
-  // logging and exit-code path as every other command.
-  registerCommand(program, {
-    id: 'describe',
-    description: 'print the full command tree as JSON so agents can bootstrap without reading source',
-    async run(ctx) {
-      const described = describeCli(options)
-      if (ctx.json)
-        return { data: described }
-      ctx.log.output(JSON.stringify(described, null, 2))
-      return {}
-    },
-  }, config, version, behavior)
-
-  if (extras.completion) {
-    registerCommand(program, {
-      id: 'completion',
-      description: 'print a shell completion script generated from the command tree',
-      details: 'Install it where the shell looks for completions:\n'
-        + `  ${config.identity.helpHint} completion bash > ~/.local/share/bash-completion/completions/${config.identity.name}\n`
-        + `  ${config.identity.helpHint} completion zsh > "\${fpath[1]}/_${config.identity.name}"\n`
-        + `  ${config.identity.helpHint} completion fish > ~/.config/fish/completions/${config.identity.name}.fish`,
-      examples: [`${config.identity.helpHint} completion zsh`],
-      arguments: [
-        { name: 'shell', description: 'bash, zsh or fish' },
-      ],
-      async run(ctx) {
-        const shell = ctx.args[0]
-        if (shell !== 'bash' && shell !== 'zsh' && shell !== 'fish') {
-          throw new UsageError(`completion needs a shell: bash, zsh or fish, received ${shell ?? '(nothing)'}`, {
-            context: { shell },
-          })
-        }
-        ctx.log.output(completionScript(shell, describeCli(options)))
-        return {}
-      },
-    }, config, version, behavior)
-  }
-
-  if (extras.picker) {
-    registerCommand(program, {
-      id: 'interactive',
-      description: 'pick a command from a filtered list, fill in its parameters, then run it',
-      details: 'Requires an interactive terminal. The composed command line is printed before it runs, '
-        + 'so the next invocation can be typed directly. Esc cancels without running anything.',
-      examples: [config.identity.helpHint],
-      async run(ctx) {
-        if (ctx.json) {
-          throw new UsageError('interactive mode writes a terminal UI and cannot run with --json', {
-            hint: `Use ${config.identity.helpHint} describe --json to enumerate commands instead`,
-          })
-        }
-        if (ctx.noInput) {
-          throw new UsageError('interactive mode is disabled by --no-input', {
-            hint: `Run ${config.identity.helpHint} --help to list commands`,
-          })
-        }
-        if (!canPrompt()) {
-          throw new UsageError('interactive mode needs an interactive terminal', {
-            hint: `Run ${config.identity.helpHint} --help to list commands`,
-          })
-        }
-        const description = describeCli(options)
-        const executed = await withPrompt((reader, terminal) => runInteractive({
-          description,
-          binary: config.identity.name,
-          async execute(argv) {
-            // A fresh program per submission: commander does not document
-            // re-parsing the same instance, and this keeps the normal path.
-            const child = createProgram(options, { picker: false, completion: false })
-            await runCli(child, argv)
-          },
-        }, { reader, terminal }))
-
-        // The child run wrote `process.exitCode`; carry it out of this command
-        // instead of letting the runner overwrite it with 0.
-        const code = process.exitCode
-        return executed
-          ? {
-              exitCode: typeof code === 'number'
-                ? code
-                : EXIT_CODES.ok,
-            }
-          : { exitCode: EXIT_CODES.ok }
-      },
-    }, config, version, behavior)
-  }
+  // `describe` is always available; `completion` and `interactive` are omitted
+  // only for the picker's own child program, where they cannot be re-entered.
+  const builtins = builtinSpecs(options).filter((spec) => {
+    if (spec.id === 'describe')
+      return true
+    if (spec.id === 'completion')
+      return extras.completion
+    return extras.picker
+  })
+  for (const spec of builtins) registerCommand(program, spec, config, version, behavior)
 
   for (const group of groups) {
     const groupCommand = program.command(group.name).description(group.description)

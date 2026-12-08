@@ -306,6 +306,14 @@ describe('runCli', () => {
 })
 
 describe('describeCli option metadata', () => {
+  it('includes the built-in commands and --no-input', () => {
+    const described = describeCli({ config, version: '1.2.3', groups })
+    expect(described.commands.map(command => command.id)).toEqual(
+      expect.arrayContaining(['describe', 'completion', 'interactive']),
+    )
+    expect(described.globalOptions.map(option => option.flags)).toContain('--no-input')
+  })
+
   it('reports required, variadic, negate and the attribute name', () => {
     const specs: CommandSpec = {
       id: 'demo.opts',

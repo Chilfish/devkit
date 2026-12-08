@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -48,6 +48,16 @@ describe('compact format', () => {
     expect(io.err).toEqual(['done'])
   })
 
+  it('does not write summary lines to the log file', () => {
+    const file = join(tempDir(), 'line.ndjson')
+    createLogger({
+      name: 'x',
+      file,
+      write: () => {},
+    }).line('done')
+    expect(existsSync(file)).toBe(false)
+  })
+
   it('writes NDJSON when an explicit file is given', () => {
     const file = join(tempDir(), 'x.ndjson')
     createLogger({
@@ -72,6 +82,7 @@ describe('plain format', () => {
     const log = createLogger({
       name: 'ingest',
       format: 'plain',
+      fileDir: false,
       timeZone: 'utc',
       color: false,
       write: io.write,
@@ -86,6 +97,7 @@ describe('plain format', () => {
       name: 'x',
       format: 'plain',
       level: 'warn',
+      fileDir: false,
       timeZone: 'utc',
       color: false,
       write: io.write,
@@ -94,6 +106,34 @@ describe('plain format', () => {
     log.warn('kept')
     expect(io.err).toHaveLength(1)
     expect(io.err[0]).toContain('[WARN]')
+  })
+
+  it('logs to logs/ by default and can opt out with fileDir: false', () => {
+    const cwd = process.cwd()
+    const dir = tempDir()
+    process.chdir(dir)
+    try {
+      createLogger({
+        name: 'defaulted',
+        format: 'plain',
+        timeZone: 'utc',
+        color: false,
+        write: () => {},
+      }).info('x')
+      const date = new Date().toISOString().slice(0, 10)
+      expect(() => readFileSync(join(dir, 'logs', 'defaulted', `${date}.log`), 'utf8')).not.toThrow()
+
+      createLogger({
+        name: 'off',
+        format: 'plain',
+        fileDir: false,
+        write: () => {},
+      }).info('x')
+      expect(existsSync(join(dir, 'logs', 'off'))).toBe(false)
+    }
+    finally {
+      process.chdir(cwd)
+    }
   })
 
   it('writes the same line format to logs/<name>/<date>.log by default', () => {
@@ -134,6 +174,7 @@ describe('plain format', () => {
     createLogger({
       name: 'x',
       format: 'plain',
+      fileDir: false,
       timeZone: 'utc',
       color: false,
       write: plain.write,
@@ -144,6 +185,7 @@ describe('plain format', () => {
     createLogger({
       name: 'x',
       format: 'plain',
+      fileDir: false,
       timeZone: 'utc',
       color: true,
       write: colored.write,

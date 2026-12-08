@@ -12,14 +12,16 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 - `./cli`: `--no-input` global switch, exposed as `ctx.noInput`. It also blocks the picker.
 - `./cli`: `defineCliHost`, `CliHost`, `CliHostInput` and `CliHostError`. The runtime now depends only on this narrow interface, which `DevkitConfig` satisfies structurally; hosts without the dev stack get the machine contract without a database or env layer.
 - `./cli`: `buildCli({ loadEnv, banner })` switches. A host without `env` skips env loading and the banner automatically and reports `meta.mode` as `remote`.
-- `./cli`: `createLogger({ format: 'plain', timeZone, color, fileDir })`. `plain` prints `time [LEVEL] [tag] message` and writes the same line to `logs/<tag>/<date>.log` by default.
+- `./cli`: `createLogger({ format: 'plain', timeZone, color, fileDir })`. `plain` prints `time [LEVEL] [tag] message` and writes the same line to `logs/<tag>/<date>.log` by default (`fileDir: false` disables it).
 - `./env`: `EnvHost` type; `loadEnvFile` and `describeEnvironment` accept a host with optional `database` / `storage`.
-- `describe`: options gain `required`, `variadic`, `negate` and `attributeName` (additive).
+- `describe`: options gain `required`, `variadic`, `negate` and `attributeName` (additive). The tree now also lists the runtime's own `describe` / `completion` / `interactive` commands and the `--no-input` global option.
+- `./cli`: prompt primitives (`select` / `text` / `confirm` / `withPrompt` / `canPrompt` / `PromptCancel`) and the palette/compose helpers are exported; `runInteractive(deps)` works without an injected io object.
 
 ### Changed
 
 - `identity` accepts `interactive` (default `false`), so no existing host changes behaviour until it opts in.
-- The `compact` logger format and the existing `describe` fields are unchanged.
+- The `compact` logger format and the existing `describe` fields are byte-identical to 0.2.0; `log.line()` still writes to the console only.
+- The four new `DescribeOption` fields are additive at runtime but required in the type, so a TypeScript consumer that *constructs* `DescribeCommand` literals must add them (one line each). Consumers that only read `describe --json` are unaffected; a full snapshot needs one refresh.
 
 ## 0.2.0
 

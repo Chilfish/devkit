@@ -15,11 +15,11 @@ export {
   requiredInputs,
   runInteractive,
 } from './interactive'
-export type { FormAnswer, InteractiveDeps, PaletteEntry, PromptApi } from './interactive'
+export type { FormAnswer, InteractiveDeps, InteractiveIo, PaletteEntry, PromptApi } from './interactive'
 export { createLogger } from './logger'
 export type { LogFormat, Logger, LoggerOptions, LogLevel } from './logger'
-export { canPrompt, PromptCancel } from './prompt'
-export type { Key, KeyReader, Terminal } from './prompt'
+export { canPrompt, confirm, PromptCancel, select, text, withPrompt } from './prompt'
+export type { ConfirmOptions, Key, KeyReader, SelectOption, SelectOptions, Terminal, TextOptions } from './prompt'
 export { buildCli, describeCli, registerCommand, runCli } from './runtime'
 export type {
   BuildCliOptions,
