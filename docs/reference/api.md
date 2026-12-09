@@ -10,9 +10,9 @@ Nine typed entries plus one executable entry. `package.json#exports` and `tests/
 | `@chilfish/devkit/shared` | `isLocalUrl`, `isLocalMode`, `parseEnvContent`, `upsertEnvValues`, `localPublicBase`, `localEndpoint`, `localBucket`, `parseDatabaseInfo` | neutral |
 | `@chilfish/devkit/cli` | `CommandSpec`, `CommandGroup`, `CommandContext`, `buildCli`, `runCli`, `describeCli`, `createLogger`, `requireEnv`, `requireEnvVar`, `defineCliHost`, `CliHost`, `CliHostInput`, `CliHostError`, `completionScript`, `suggestCommands`, `runInteractive`, palette/compose helpers, prompt primitives, envelope and exit helpers (full list in `src/cli/index.ts`) | node |
 | `@chilfish/devkit/env` | `loadEnvFile`, `describeEnvironment`, `readEnvFile`, `EnvHost` | node |
-| `@chilfish/devkit/local` | `ensureDevServices` (with `databaseUrl` / `endpoint` overrides), `findProxyEntry`, Postgres / database / migration / env-file / proxy helpers | node |
+| `@chilfish/devkit/local` | `ensureDevServices` (with `databaseUrl` / `endpoint` overrides), `findProxyEntry`, `readProxyHealth`, Postgres / database / migration / env-file / proxy helpers, pid-file and `stopBackgroundService` helpers | node |
 | `@chilfish/devkit/proxy` | `createProxyHandler`, `startProxy`, `parseBatchOptions`, `batchBeginStatement` (plus `ProxyPool` for tests) | Bun |
-| `@chilfish/devkit/storage` | `ensureSiloRunning`, `ensureLocalBucket`, `resolveSiloBinary`, `readLocalCredentials` | node |
+| `@chilfish/devkit/storage` | `ensureSiloRunning`, `ensureLocalBucket`, `resolveSiloBinary`, `readLocalCredentials`, `isSiloHealthy` | node |
 | `@chilfish/devkit/commands` | `createDevCommands`, `resolveCommand`, `resolvePackageBin`, `resolveServerSpawn`, `findProjectRoot` | node |
 | `@chilfish/devkit/pipeline` | `runPipeline`, `createFilePipelineStore`, `createMemoryPipelineStore`, `WorkerPool`, state helpers, error classes | node |
 | `@chilfish/devkit/bin/proxy` | Executable background proxy entry | Bun |
@@ -75,6 +75,8 @@ const { databaseUrl, endpoint } = await ensureDevServices({
   endpoint: 'http://127.0.0.1:4446/sql',
 })
 ```
+
+`ensureDevProxy` and `ensureSiloRunning` write pid files under `paths.logs` after spawning (`dev-proxy.pid`, `silo.pid`). `readServicePid` / `writeServicePid` / `clearServicePid` / `isProcessAlive` manage those records, and `stopBackgroundService` implements the ownership-checked stop used by `dev stop`; hosts that embed the stack can reuse it directly.
 
 ## Proxy
 

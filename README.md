@@ -90,6 +90,7 @@ await runCli(buildCli({ config: devkit, version, groups }), process.argv.slice(2
 | `dev proxy` | Run the Neon-compatible proxy in the foreground |
 | `dev storage` | Start SILO and prepare the bucket |
 | `dev status` | Report Postgres, proxy and SILO state without changing anything |
+| `dev stop` | Stop the proxy and SILO devkit started; Postgres is never stopped |
 | `describe` | Print the command tree as JSON (`--json` wraps it in the envelope) |
 | `interactive` | Pick a command, fill in its parameters, review the command line, then run it (TTY only) |
 | `completion <shell>` | Print a bash / zsh / fish completion script |

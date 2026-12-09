@@ -16,7 +16,7 @@
 
 ## exports
 
-Eight typed entries plus the binary:
+Nine typed entries (`.`, `./shared`, `./cli`, `./env`, `./local`, `./proxy`, `./storage`, `./commands`, `./pipeline`) plus the binary. Abridged:
 
 ```json
 {

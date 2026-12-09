@@ -2,7 +2,8 @@
 
 > Status: implemented (2026-11-20). Scope: source, tests, CI, docs, packaging and Neon protocol compatibility.
 > This document records findings and the execution backlog. When the document and code disagree, the code wins and this document is fixed in the same change.
-> Follow-up work (not in this change): `dev stop` with pid files and an ownership check.
+> Follow-up work was `dev stop` and `dev doctor`. `dev stop` landed in
+> [dev-stop.md](./dev-stop.md) on 2026-12-09; `dev doctor` remains backlog.
 
 ## Method
 
@@ -68,7 +69,7 @@ SILO is a MinIO fork maintained outside this repository, yet it is a runtime dep
 
 There was no `status` or `stop`. Background services survive the terminal; stopping them requires `pg_ctl`, `taskkill` or Task Manager.
 
-Resolved in part: `dev status` now reports Postgres, proxy and SILO state. `stop` was deliberately not implemented: devkit does not own the Postgres instance (stopping it would affect unrelated projects) and SILO exposes no pid. See "Rejected in this change".
+Resolved in part: `dev status` now reports Postgres, proxy and SILO state. `stop` was initially left out: devkit does not own the Postgres instance (stopping it would affect unrelated projects) and SILO exposes no pid. **Superseded on 2026-12-09**: `dev stop` now stops only proxy and SILO through pid files written at spawn time, never Postgres; see [dev-stop.md](./dev-stop.md).
 
 ### R-07 (P1) Project root is `process.cwd()`
 
@@ -140,20 +141,28 @@ Status values: `done`, `in progress`, `backlog`.
 | R-15 | P2 | Fix proxy platform label; derive package verification from `exports` | done | build passes; `verify:package` no longer duplicates the entry list |
 | R-16 | P2 | Sync docs and CHANGELOG with the changes | done | `check:docs` passes; CHANGELOG lists added/changed/fixed |
 
+## Follow-up status (2026-12-09)
+
+| Item | Status | Acceptance |
+|---|---|---|
+| `dev stop` | done (2026-12-09) | Pid files written at spawn time, an ownership check, `--force` as the only path that stops a service the pid file does not match; a shared Postgres is never stopped; `dev status` reports `owned` per service |
+| `dev doctor` | backlog | One read-only command that combines `dev status`, config validation and port-conflict checks, reusing the same health probes |
+| R-01 … R-16 | done | See the execution backlog above |
+
 ## Peer comparison
 
 | Dimension | devkit | Common peer behavior |
 |---|---|---|
 | Reproducibility | system-installed Postgres / SILO | containers or pinned toolchains |
 | Lifecycle | `start` (+ `status` after this change) | `start` / `stop` / `status` / `reset` |
-| Cross-platform | many Windows branches, Linux-only CI | three-OS CI matrix |
+| Cross-platform | Windows + Linux jobs and a Node 22.22/24 import matrix | three-OS CI matrix |
 | CLI contract | envelope, exit codes, contract tests | rare in small tools |
 | Proxy compatibility | hand-written protocol; now driver-tested | reuse the official driver or local runtime |
 | Release | OIDC provenance, dependabot | rare in small tools |
 
 ## Rejected in this change
 
-- **`dev stop`**: devkit starts the system Postgres but does not own it; stopping it would break unrelated projects. SILO runs detached and exposes no pid. A safe `stop` needs pid files written at spawn time, an ownership check and an explicit `--force` path. Tracked as follow-up with acceptance: only services spawned by devkit are stopped; a shared Postgres is never stopped.
+- **`dev stop`** *(superseded on 2026-12-09 by [dev-stop.md](./dev-stop.md))*: devkit starts the system Postgres but does not own it; stopping it would break unrelated projects. SILO runs detached and exposes no pid. A safe `stop` needed pid files written at spawn time, an ownership check and an explicit `--force` path; that is what `dev-stop.md` implements, and Postgres remains excluded.
 - **Containerizing the stack**: a different product. Keep the current contract and revisit only if a third consumer cannot install Postgres locally.
 - **Clearing `S3_*` credentials in `applyOnlineEnv`**: their semantics depend on the host (R2 versus local MinIO). The current fixed list only clears endpoints and SILO/MinIO variables; hosts remain responsible for credentials.
 - **Splitting `defineDevkit` into per-entry configs**: a public API redesign; only `dev` becomes optional here.

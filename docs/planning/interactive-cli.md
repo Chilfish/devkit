@@ -1,8 +1,9 @@
 # Interactive CLI: research and design
 
-> Status: draft (2026-12-06). Not implemented. Facts about the current runtime are
-> verified against `src/cli/runtime.ts`; behaviour claims about other tools are
-> from their public documentation.
+> Status: implemented (2026-12-06; status refreshed 2026-12-09). S1–S3 landed in
+> `./cli`; deferred decisions are tracked in §7. Facts about the runtime are
+> verified against `src/cli/`; behaviour claims about other tools are from their
+> public documentation.
 
 ## 1. Problem
 
@@ -118,7 +119,7 @@ downstream hosts must be refreshed once.
 |---|---|
 | `src/cli/prompt.ts` | Raw-key reader: arrows, Enter, Esc, Ctrl-C, backspace, printable input; `render`/`clear`; an injectable IO seam for tests |
 | `src/cli/interactive.ts` | Command tree, fuzzy filter, form generation from `DescribeCommand`, argv composition, review text |
-| `src/cli/completion.ts` (later) | `completion bash|zsh|fish` scripts generated from the same tree |
+| `src/cli/completion.ts` | `completion bash|zsh|fish` scripts generated from the same tree |
 
 No new runtime dependency. The prompt packages are not a good fit here:
 
@@ -155,11 +156,11 @@ feeding key sequences through the IO seam.
 
 ## 5. Staging
 
-| Stage | Scope | Acceptance |
-|---|---|---|
-| S1 | `interactive` command: fuzzy palette, runs a command with no arguments; review + confirm | `bun examples/cli.ts interactive` selects `dev status` and runs it; Ctrl-C leaves the terminal usable; non-TTY prints help and exits 0 |
-| S2 | Form generation for required options/arguments; `identity.interactive` bare-invocation entry | `dev db --url` is collected and the composed argv is printed before execution; `describe` carries the new option fields |
-| S3 | `completion bash|zsh|fish` from the same tree | Sourced script completes groups, commands and long options |
+| Stage | Scope | Status | Acceptance |
+|---|---|---|---|
+| S1 | `interactive` command: fuzzy palette, runs a command with no arguments; review + confirm | done | `bun examples/cli.ts interactive` selects `dev status` and runs it; Ctrl-C leaves the terminal usable; non-TTY prints help and exits 0 |
+| S2 | Form generation for required options/arguments; `identity.interactive` bare-invocation entry | done | `dev db --url` is collected and the composed argv is printed before execution; `describe` carries the new option fields |
+| S3 | `completion bash|zsh|fish` from the same tree | done | Sourced script completes groups, commands and long options |
 
 ## 6. Risks
 
@@ -171,10 +172,12 @@ feeding key sequences through the IO seam.
 | Tree and picker drift | The picker has no registration API; it can only display what `describeCli` returns |
 | Scope creep into a framework | The design is a UI over the existing runtime; see `devkit-design.md` §3 |
 
-## 7. Open questions
+## 7. Deferred decisions
 
-1. Should the review step default to "run" (Enter runs) or "confirm"? Leaning:
-   Enter runs, unless the command declares `--dry-run`-sensitive writes.
-2. Should `identity.interactive` default to `true` in the next major version?
-3. Should the picker offer "repeat last command" (from a small local history)?
-4. Does `completion` belong in the package or in the host entry script?
+| # | Question | Status |
+|---|---|---|
+| 1 | Review step: Enter runs or confirm first | Implemented as a `Run it? (Y/n)` confirm; revisit only if a host needs Enter-to-run |
+| 2 | Should `identity.interactive` default to `true` in the next major version | Deferred; opt-in today |
+| 3 | "Repeat last command" from a small local history | Deferred until a real request |
+| 4 | Does `completion` belong in the package or the host entry script | Resolved: in the package, generated from the same tree as `describe` |
+| 5 | "Edit optional parameters" branch (small form extension) | Not implemented; the form asks required arguments and required options only |

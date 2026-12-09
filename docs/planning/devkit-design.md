@@ -1,7 +1,10 @@
 # devkit: a single implementation of local development infrastructure
 
-> Status: draft (2026-11-19). Facts are in [current-state.md](./current-state.md).
-> This document defines package shape, public API, behavior contracts and migration stages. Do not describe "will support" as "supported" before implementation.
+> Status: current contract (2026-11-19; status refreshed 2026-12-09). Facts are in
+> [current-state.md](./current-state.md). This document defines package shape,
+> public API, behavior contracts and migration stages. S1 and S4 are implemented
+> in this repository; S0/S2/S3 run in the downstream repositories; S5 is optional
+> and not started. Open questions carry their current status in §14.
 
 ## 1. Problem
 
@@ -71,6 +74,7 @@ docs/                       # index in docs/README.md
 | `./proxy` | `/sql` proxy | bun | no |
 | `./storage` | SILO lifecycle, bucket and anonymous read policy | node | no |
 | `./commands` | `createDevCommands()` | node | no |
+| `./pipeline` | Bounded-concurrency stage runner, snapshots, worker pool | node | no |
 | `./bin/proxy` | Executable entry (bun shebang) | bun | no |
 
 `package.json#exports` and `tests/exports.test.ts` are locked together; adding or removing an entry is a public contract change.
@@ -164,6 +168,9 @@ await runCli(program, process.argv.slice(2))
 - `CommandSpec` / `CommandGroup` / `CommandContext` keep the existing shape; `toArgv`, `requireString`, `integer` and `flag` stay.
 - The runtime owns help output, global options, logger, environment banner, JSON envelope, exit codes and the `describe` subcommand.
 - Project name, hints and the implicit JSON variable come from `config`; the runtime imports no project files.
+- `config` is typed as the narrow `CliHost` (see `downstream-cli-adapter.md`);
+  `DevkitConfig` satisfies it structurally. `loadEnv` / `banner` switches let a
+  host without the dev stack use the same runtime.
 
 ### 6.3 Environment
 
@@ -219,11 +226,12 @@ import { createDevCommands } from '@chilfish/devkit/commands'
 const devGroup = createDevCommands(devkit)
 ```
 
-Produces `dev db` / `dev proxy` / `dev storage` / `dev server`:
+Produces `dev server` / `dev db` / `dev proxy` / `dev storage` / `dev status`:
 
 - `dev server` starts every `dev.servers` process and forwards signals and exit codes; arguments after `--` go to the **first** server (multi-target passthrough is an open question).
 - `dev proxy` runs in the foreground; `dev db` and `dev storage` only prepare their service.
-- Global `--dry-run` reports steps for all four commands without starting processes or writing files.
+- `dev status` is read-only: it reports Postgres, proxy `/health` and SILO state.
+- Global `--dry-run` reports steps for the four mutating commands without starting processes or writing files; `dev status` has nothing to dry-run.
 
 ### 6.7 Storage
 
@@ -276,6 +284,7 @@ import { ensureSiloRunning, ensureLocalBucket } from '@chilfish/devkit/storage'
 ## 10. Migration stages
 
 The downstream must remain runnable at every stage; two implementations must not coexist for long.
+S1 and S4 were completed in this repository; S0/S2/S3 are downstream-side work and cannot be verified from here. S5 is optional.
 
 ### S0 Downstream stopgap and interface freeze (in ymmt)
 
@@ -361,7 +370,7 @@ Repository docs (S4 completes them; until then the code wins):
 | `docs/guide/local-dev.md` | Postgres / proxy / SILO: behavior, operations, stop and reset |
 | `docs/guide/cli.md` | `CommandSpec`, `--json`, exit codes, logs, `describe` |
 | `docs/reference/config.md` | Config fields, defaults, validation rules |
-| `docs/reference/api.md` | Exports of the eight entries |
+| `docs/reference/api.md` | Exports of the nine typed entries plus the executable |
 | `docs/reference/commands.md` | Built-in `dev` commands and options |
 | `docs/engineering/architecture.md` | Layers, entry matrix, runtime boundaries |
 | `docs/engineering/dependencies.md` | Peer strategy and upgrade flow |
@@ -390,13 +399,15 @@ Never copy the body of the parameterized guides into downstream docs; delete the
 
 ## 14. Open questions
 
-1. Does `./proxy` need Node support (`node:http`)? Trigger: a non-Bun script project.
-2. Should downstream `DATABASE_URL_REMOTE` map to `<file>.prod` or stay a project-local convention? Leaning: map to `<file>.prod` during S3.
-3. Should remote object-storage resolution (R2 credentials, CDN prefix) enter the package? Semantics differ; not yet.
-4. Passthrough semantics for multiple `dev server` processes: is `--target <name>` needed?
-5. Should `devkit doctor` exist (pg / silo / port / env-file consistency)? Leaning 0.2.
-6. Split threshold for the single package: about 2500 source lines, two runtimes, or a third consumer.
-7. `devkit init` versus a standalone starter: decide at S5.
+| # | Question | Status |
+|---|---|---|
+| 1 | Does `./proxy` need Node support (`node:http`) | Open; trigger is a non-Bun script project |
+| 2 | Downstream `DATABASE_URL_REMOTE` vs `<file>.prod` | Resolved: one file per environment, `<file>.prod`; the suffixed keys were removed in 0.2.0 |
+| 3 | Should remote object-storage resolution (R2 credentials, CDN prefix) enter the package | Open; semantics differ |
+| 4 | Passthrough for multiple `dev server` processes: is `--target <name>` needed | Open; currently the first server only |
+| 5 | Should `devkit doctor` exist (pg / silo / port / env-file consistency) | Backlog; evaluate after `dev stop` |
+| 6 | Split threshold for the single package | Open; about 2500 source lines, two runtimes, or a third consumer |
+| 7 | `devkit init` versus a standalone starter | Deferred to S5 |
 
 ## 15. Definition of done
 

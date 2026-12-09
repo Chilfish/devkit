@@ -1,6 +1,6 @@
 # Built-in commands
 
-`createDevCommands(config)` returns a `dev` group with five commands. Every command accepts the global options listed in [cli](../guide/cli.md).
+`createDevCommands(config)` returns a `dev` group with six commands. Every command accepts the global options listed in [cli](../guide/cli.md).
 
 ## Options
 
@@ -62,8 +62,26 @@ Requires the local flag. Starts SILO, creates the bucket and applies the anonymo
 
 Read-only diagnosis of the local stack: Postgres reachability, proxy `/health` (pid, host, database), SILO health and the configured endpoints. A down service is reported as `running: false` instead of failing the command.
 
-There is no `dev stop`. devkit starts the system Postgres but does not own it, so stopping it would affect unrelated projects; SILO exposes no pid. Stop services with `pg_ctl` / `taskkill` as described in [local development](../guide/local-dev.md#stop-and-reset).
+Each service carries `owned`: `true` only when a pid file written by devkit matches the running process (for the proxy, the pid from `/health`; for SILO, the live pid in `silo.pid`). `database.owned` is always `false`.
+
+## `dev stop`
+
+Stops the background services devkit started in an earlier run: the `/sql` proxy and SILO.
+
+- Ownership: the pid file must exist and the process must be alive; the default path also requires a matching health response.
+- `--force` relaxes the health confirmation but still targets only the recorded pid (or the proxy's own `/health` pid when the pid file is missing). It never scans ports.
+- Postgres is never stopped, with or without `--force`.
+- A stale pid file is removed; a service without a pid file is reported as `not-running` and left alone.
+- Exit code `0` when everything is stopped or was not running; `1` when a running service cannot be verified as owned and `--force` was not passed.
+
+```bash
+bun run ymmt dev stop
+bun run ymmt dev stop --force
+bun run ymmt dev stop --dry-run
+```
+
+`data.results` reports one entry per service with `status`: `stopped`, `would-stop`, `not-running`, `stale` or `not-owned`.
 
 ## Plan output
 
-All four commands respect `--dry-run`: no database writes, no object-storage writes, no file writes, no processes.
+The four mutating commands (`dev server`, `dev db`, `dev proxy`, `dev storage`) respect `--dry-run`: no database writes, no object-storage writes, no file writes, no processes. `dev status` is read-only.

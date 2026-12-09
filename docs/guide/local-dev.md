@@ -25,9 +25,23 @@ Only local database URLs are accepted, so a remote database is never exposed on 
 
 The background entry is resolved by absolute path inside the package, never from `cwd` or the host project's scripts.
 
-## Status
+## Status and stop
 
-`dev status` reports Postgres reachability, proxy health and SILO health without starting anything. It never stops services: devkit does not own the system Postgres instance.
+`dev status` reports Postgres reachability, proxy health and SILO health without starting anything. Each service also carries `owned`: `true` only when devkit wrote the pid file for the running process, which is exactly what `dev stop` would stop.
+
+`dev stop` stops the background proxy and SILO that devkit started in an earlier run:
+
+```bash
+bun run ymmt dev stop            # ownership-checked
+bun run ymmt dev stop --force    # proceed when the health check cannot confirm the pid
+bun run ymmt dev stop --dry-run  # report targets only
+```
+
+- Postgres is **never** stopped, with or without `--force`: devkit does not own the system instance and another project may share it.
+- The pid files live next to the service logs: `paths.logs/dev-proxy.pid` and `paths.logs/silo.pid`. A missing pid file means "not owned": a service started by hand or by an older devkit is left alone.
+- The default check requires a live pid and a matching `/health` response. `--force` relaxes the health confirmation but still targets only the recorded pid (for the proxy, also the pid in its own `/health`). It never scans ports.
+- A stale pid file is removed and reported as `stale`; stopping again is a no-op that exits `0`.
+- An unverified service exits `1` after the owned services are stopped, so scripts can detect that something is still running.
 
 ## Environment layering
 
@@ -74,13 +88,13 @@ On startup the bucket is created and made anonymously readable, so browsers can 
 
 ## Stop and reset
 
-Background services are not children of the dev server, so closing the terminal leaves them running:
+Background services are not children of the dev server, so closing the terminal leaves them running. Stop the ones devkit owns with `dev stop`; Postgres and local data stay under your control:
 
 ```bash
-# proxy
-curl http://127.0.0.1:4444/health
+# proxy + SILO, ownership-checked
+bun run ymmt dev stop
 
-# Postgres
+# Postgres is never stopped by devkit
 pg_ctl status -D <data dir>
 pg_ctl stop -D <data dir>
 

@@ -1,10 +1,11 @@
 # Downstream adaptation: decoupling the CLI runtime
 
-> Status: draft (2026-12-06). Not implemented. Source: an audit of
-> `@chilfish/devkit@0.2.0` against a second, non-dev-stack consumer
-> (`messages`, a set of standalone TS CLI tools). Facts about the current
-> runtime are verified against `src/`; the downstream's own wording is
-> paraphrased, not copied.
+> Status: implemented (2026-12-06; status refreshed 2026-12-09). Steps 1, 2 and 4
+> landed in `./cli` and `./env`; step 3 belongs to the consumer. Deferred
+> decisions are tracked in §7. Source: an audit of `@chilfish/devkit@0.2.0`
+> against a second, non-dev-stack consumer (`messages`, a set of standalone TS
+> CLI tools). Facts about the runtime are verified against `src/`; the
+> downstream's own wording is paraphrased, not copied.
 
 ## 1. Problem
 
@@ -142,12 +143,12 @@ need `toArgv`. `toArgv` already exists for the interactive picker (§
 
 Ordered so each step is independently useful and reversible:
 
-| Step | Change | Consumer action |
-|---|---|---|
-| 1 | Publish `defineCliHost`, optional `env`/`database`, `loadEnv`/`banner` switches | Try `buildCli({ config: defineCliHost(...) })` for one tool; keep their logger |
-| 2 | Publish `Logger` `format: 'plain'` + file default | Replace `scripts/_lib/log.ts` with `createLogger({ format: 'plain', ... })`; verify `logs/<tag>/` layout matches |
-| 3 | Consumer deletes its local `cli.ts`/`log.ts` | `git grep "function info(" scripts/*/logger.ts` returns nothing |
-| 4 | `describe` option fields (`required`/`variadic`/`negate`/`attributeName`) land | Consumer refreshes one snapshot test; enables the picker |
+| Step | Change | Status | Consumer action |
+|---|---|---|---|
+| 1 | Publish `defineCliHost`, optional `env`/`database`, `loadEnv`/`banner` switches | done | Try `buildCli({ config: defineCliHost(...) })` for one tool; keep their logger |
+| 2 | Publish `Logger` `format: 'plain'` + file default | done | Replace `scripts/_lib/log.ts` with `createLogger({ format: 'plain', ... })`; verify `logs/<tag>/` layout matches |
+| 3 | Consumer deletes its local `cli.ts`/`log.ts` | consumer | `git grep "function info(" scripts/*/logger.ts` returns nothing |
+| 4 | `describe` option fields (`required`/`variadic`/`negate`/`attributeName`) land | done | Consumer refreshes one snapshot test; enables the picker |
 
 Steps 1 and 2 are the two PRs worth landing in devkit. Step 3 is the consumer's
 own cleanup. Step 4 is shared with the interactive work.
@@ -172,13 +173,11 @@ own cleanup. Step 4 is shared with the interactive work.
 | Plain logger drifts from compact | One shared level table and one shared line builder; tests assert both formats from the same inputs |
 | Additive fields still break snapshots | Documented in the CHANGELOG as "additive `describe` fields"; downstream refreshes once |
 
-## 7. Open questions
+## 7. Deferred decisions
 
-1. Does `describeEnvironment` move into `./cli` so the banner has no `./env`
-   dependency? Leaning: yes, keep `./env` exporting it too for compatibility.
-2. Should `plain` timestamps be a pluggable formatter instead of a `timeZone`
-   enum? Leaning: enum until a second consumer needs a custom format.
-3. Is a level alias map (`Success`→`info`) needed, or is `levels` override enough?
-4. Should the consumer's `_lib` be published later as a shared package instead of
-   folding domain modules into devkit? Leaning: leave it local; the machine
-   contract is the reusable part.
+| # | Question | Status |
+|---|---|---|
+| 1 | Does `describeEnvironment` move into `./cli` so the banner has no `./env` dependency | Resolved: stays in `./env`; `./cli` imports it from there |
+| 2 | Should `plain` timestamps be a pluggable formatter instead of a `timeZone` enum | Deferred; enum (`local` / `utc`) until a consumer needs a custom format |
+| 3 | Is a level alias map (`Success` → `info`) needed, or is `levels` override enough | Deferred until the consumer adopts the plain logger |
+| 4 | Should the consumer's `_lib` be published later as a shared package | Deferred; the machine contract is the reusable part |

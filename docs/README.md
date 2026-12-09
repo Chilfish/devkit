@@ -40,11 +40,12 @@ Only these changes require a document before code; everything else gets a same-d
 |---|---|
 | [planning/README.md](./planning/README.md) | Planning directory conventions and status |
 | [planning/current-state.md](./planning/current-state.md) | Audit of duplicated infrastructure in two downstream projects (2026-11-19) |
-| [planning/devkit-design.md](./planning/devkit-design.md) | Package shape, public API, migration stages and acceptance criteria |
+| [planning/devkit-design.md](./planning/devkit-design.md) | Current package contract: shape, public API, migration stages and acceptance criteria |
 | [planning/oss-review-2026-11-20.md](./planning/oss-review-2026-11-20.md) | Independent review, findings and the execution backlog (2026-11-20) |
 | [planning/concurrency-framework.md](./planning/concurrency-framework.md) | Pipeline contract: concurrency, state machines, persistence and resume (2026-11-23) |
 | [planning/interactive-cli.md](./planning/interactive-cli.md) | Interactive command picker: research on modern CLI/TUI patterns, palette design and staging (2026-12-06) |
 | [planning/downstream-cli-adapter.md](./planning/downstream-cli-adapter.md) | Decoupling the CLI runtime from `DevkitConfig` so a non-dev-stack host can reuse the machine contract (2026-12-06) |
+| [planning/dev-stop.md](./planning/dev-stop.md) | `dev stop`: pid-file ownership, termination rules and the `dev status` additions (2026-12-09) |
 
 ## Reference
 

@@ -16,10 +16,15 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 - `./env`: `EnvHost` type; `loadEnvFile` and `describeEnvironment` accept a host with optional `database` / `storage`.
 - `describe`: options gain `required`, `variadic`, `negate` and `attributeName` (additive). The tree now also lists the runtime's own `describe` / `completion` / `interactive` commands and the `--no-input` global option.
 - `./cli`: prompt primitives (`select` / `text` / `confirm` / `withPrompt` / `canPrompt` / `PromptCancel`) and the palette/compose helpers are exported; `runInteractive(deps)` works without an injected io object.
+- `dev stop`: stops the background proxy and SILO devkit started. Ownership requires a pid file written at spawn time plus a matching health response; `--force` skips the health confirmation but never targets a pid discovered by scanning; Postgres is never stopped.
+- `./local`: `readProxyHealth`, pid-file helpers (`readServicePid` / `writeServicePid` / `clearServicePid` / `isProcessAlive` / `servicePidPath`) and `stopBackgroundService`.
+- `./storage`: `isSiloHealthy`.
+- `dev status`: `pid` and `owned` per service, so callers can see what `dev stop` would affect.
 
 ### Changed
 
 - `identity` accepts `interactive` (default `false`), so no existing host changes behaviour until it opts in.
+- `ensureDevProxy` and `ensureSiloRunning` write `dev-proxy.pid` / `silo.pid` under `paths.logs`; `spawnDetached` returns the child pid.
 - The `compact` logger format and the existing `describe` fields are byte-identical to 0.2.0; `log.line()` still writes to the console only.
 - The four new `DescribeOption` fields are additive at runtime but required in the type, so a TypeScript consumer that *constructs* `DescribeCommand` literals must add them (one line each). Consumers that only read `describe --json` are unaffected; a full snapshot needs one refresh.
 

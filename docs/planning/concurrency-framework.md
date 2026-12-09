@@ -1,7 +1,8 @@
 # Pipeline: bounded concurrency, stage state machine and resumable runs
 
-> Status: implementing (2026-11-23). Entry: `@chilfish/devkit/pipeline` (node).
-> This document is the contract for the new module; code and docs change together.
+> Status: implemented (2026-11-23; status refreshed 2026-12-09). Entry:
+> `@chilfish/devkit/pipeline` (node). This document is the contract for the
+> module; code and docs change together. Deferred work is listed in §9.
 
 ## 1. Problem
 
@@ -78,7 +79,7 @@ attempt from the stored snapshot instead of re-transitioning terminal states:
 
 - stage `running` / `failed` / `partial` / `cancelled` → `idle`;
 - stage `succeeded` / `skipped` → `skipped` (not executed);
-- item `running` / `failed` → `pending`;
+- item `running` / `failed` / `cancelled` → `pending`;
 - item `succeeded` / `skipped` → `skipped` (not executed).
 
 ### 4.3 Run status
@@ -230,10 +231,12 @@ Resume rules:
 | `tests/pipeline/state.test.ts` | Transition matrix, illegal transitions, resume reset |
 | `tests/pipeline/store.test.ts` | Atomic write, coalescing, corrupt snapshot, runId validation |
 | `tests/pipeline/runner.test.ts` | Concurrency ceiling, retries, failFast, partial/failed status, resume, cancellation |
-| `tests/pipeline/worker.test.ts` | Parallel execution against a real `node:worker_threads` fixture, timeout is not implemented there, so failure/replace is covered by protocol tests |
+| `tests/pipeline/worker.test.ts` | Parallel execution, failure aggregation, timeout termination and persistence against a real `node:worker_threads` fixture |
 
-## 9. Follow-ups
+## 9. Deferred work
 
-- Optional `dependsOn` between stages once a consumer needs a DAG.
-- Optional shared queue instead of per-stage worker pools.
-- Cross-process locking if two commands can share a `runId`.
+| Item | Trigger |
+|---|---|
+| Optional `dependsOn` between stages (DAG) | A consumer needs cross-stage dependencies |
+| Shared queue instead of per-stage worker pools | A consumer shows idle pools across stages |
+| Cross-process locking for a shared `runId` | Two commands can run against the same `runId` |
