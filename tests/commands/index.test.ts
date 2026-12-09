@@ -40,6 +40,7 @@ describe('createDevCommands', () => {
       'dev.proxy',
       'dev.storage',
       'dev.status',
+      'dev.stop',
     ])
   })
 

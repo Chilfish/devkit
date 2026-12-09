@@ -119,7 +119,7 @@ export interface SpawnDetachedOptions {
  * `cmd /c start` is deliberately avoided: it drops the inherited log
  * descriptor, so `dev-proxy.log` and `silo.log` stayed empty.
  */
-export function spawnDetached(options: SpawnDetachedOptions): void {
+export function spawnDetached(options: SpawnDetachedOptions): number | undefined {
   const fd = openSync(options.logFile, 'a')
   try {
     const child = spawn(options.command, options.args, {
@@ -130,6 +130,7 @@ export function spawnDetached(options: SpawnDetachedOptions): void {
       env: options.env ?? process.env,
     })
     child.unref()
+    return child.pid
   }
   finally {
     closeSync(fd)

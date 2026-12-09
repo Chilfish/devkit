@@ -14,11 +14,15 @@ import {
   ensureDevServices,
   ensureEnvFile,
   ensurePostgresRunning,
+  isProcessAlive,
+  readProxyHealth,
+  readServicePid,
   resolveBunBinary,
+  stopBackgroundService,
 } from '../local'
 import { buildWindowsCommandLine, isPortOpen } from '../local/util'
 import { isLocalMode, isLocalUrl, localEndpoint, parseDatabaseInfo } from '../shared/index'
-import { ensureSiloRunning } from '../storage'
+import { ensureSiloRunning, isSiloHealthy } from '../storage'
 
 /**
  * Nearest package that owns `node_modules`; falls back to the nearest
@@ -174,7 +178,7 @@ function runtimeBinary(runtime: 'node' | 'bun'): string {
     : (process.env.NODE ?? 'node')
 }
 
-export type DevCommandKey = 'server' | 'db' | 'proxy' | 'storage' | 'status'
+export type DevCommandKey = 'server' | 'db' | 'proxy' | 'storage' | 'status' | 'stop'
 
 /** Optional text overrides so hosts can keep an existing describe/help contract. */
 export interface DevCommandStringOverride {
@@ -338,22 +342,31 @@ function devStatusSpec(config: DevkitConfig): CommandSpec {
     description: 'report the local stack state without starting or stopping anything',
     details: 'Read-only: checks Postgres reachability, the `/sql` proxy health and SILO health. '
       + 'Reports `running: false` instead of failing when a service is down. '
-      + 'devkit does not own the system Postgres instance, so there is no `dev stop`; '
-      + `stop services with pg_ctl or taskkill (see docs/guide/local-dev.md).`,
+      + 'The `owned` flag says whether `dev stop` would stop that service: it requires a pid file written by devkit. '
+      + 'Postgres is never stopped because devkit does not own the system instance.',
     examples: [`${hint} dev status`, `${hint} dev status --json`],
     async run(_ctx) {
       const databaseUrl = process.env.DATABASE_URL || config.database.localUrl
       const endpoint = process.env.NEON_HTTP_ENDPOINT || config.database.proxyEndpoint
       const storageEndpoint = localEndpoint(process.env)
 
+      const proxyPidFile = readServicePid({ logsDir: config.paths.logs, service: 'proxy' })
+      const storagePidFile = readServicePid({ logsDir: config.paths.logs, service: 'storage' })
+      const storagePid = storagePidFile && isProcessAlive(storagePidFile.pid)
+        ? storagePidFile.pid
+        : undefined
+
       const local = isLocalMode(process.env, flag)
       const [databaseUp, proxy, storageUp] = local
         ? await Promise.all([
             isPortOpen(new URL(databaseUrl).hostname, Number(new URL(databaseUrl).port || 5432)),
             readProxyHealth(endpoint),
-            readStorageHealth(storageEndpoint),
+            isSiloHealthy(storageEndpoint),
           ])
         : [false, undefined, false]
+
+      const proxyOwned = proxy !== undefined && proxy.pid !== undefined && proxyPidFile?.pid === proxy.pid
+      const storageOwned = storagePid !== undefined
 
       const data = {
         mode: local
@@ -362,15 +375,21 @@ function devStatusSpec(config: DevkitConfig): CommandSpec {
         database: {
           url: databaseUrl,
           running: databaseUp,
+          owned: false,
         },
         proxy: {
           endpoint,
           running: proxy !== undefined,
           ...(proxy ?? {}),
+          owned: proxyOwned,
         },
         storage: {
           endpoint: storageEndpoint,
           running: storageUp,
+          ...(storagePid !== undefined
+            ? { pid: storagePid }
+            : {}),
+          owned: storageOwned,
         },
       }
 
@@ -378,12 +397,16 @@ function devStatusSpec(config: DevkitConfig): CommandSpec {
         `mode ${data.mode}`,
         `database ${databaseUp
           ? 'running'
-          : 'down'} (${parseDatabaseInfo(databaseUrl)?.host ?? databaseUrl})`,
+          : 'down'} (${parseDatabaseInfo(databaseUrl)?.host ?? databaseUrl}, never stopped)`,
         `proxy ${proxy
-          ? `running (pid ${proxy.pid ?? '?'})`
+          ? `running (pid ${proxy.pid ?? '?'}, ${proxyOwned
+            ? 'owned'
+            : 'not owned'})`
           : 'down'} (${endpoint})`,
         `storage ${storageUp
-          ? 'running'
+          ? `running (${storageOwned
+            ? `pid ${storagePid}, owned`
+            : 'not owned'})`
           : 'down'} (${storageEndpoint})`,
       ].join(' · ')
 
@@ -392,32 +415,88 @@ function devStatusSpec(config: DevkitConfig): CommandSpec {
   }
 }
 
-async function readProxyHealth(endpoint: string): Promise<{ pid?: number, host?: string, database?: string } | undefined> {
-  try {
-    const response = await fetch(new URL('/health', endpoint), {
-      signal: AbortSignal.timeout(1500),
-    })
-    if (!response.ok)
-      return undefined
-    const body = await response.json() as { ok?: boolean, pid?: number, host?: string, database?: string }
-    return body.ok
-      ? body
-      : undefined
-  }
-  catch {
-    return undefined
-  }
-}
+function devStopSpec(config: DevkitConfig, override?: DevCommandStringOverride): CommandSpec {
+  const hint = config.identity.helpHint
+  return {
+    id: 'dev.stop',
+    description: 'stop the background proxy and SILO processes devkit started; Postgres is never stopped',
+    details: 'Only services with a pid file written at spawn time are stopped and the health check must confirm the pid. '
+      + '`--force` skips the health confirmation but still targets only the recorded pid (or the pid in the proxy’s own `/health`). '
+      + 'Postgres is not owned by devkit, so it is never stopped. '
+      + 'Global `--dry-run` reports the targets without stopping anything.',
+    examples: [
+      `${hint} dev stop`,
+      `${hint} dev stop --force`,
+      `${hint} dev stop --dry-run`,
+    ],
+    options: [
+      new Option('--force', optionDescription(override, 'force', 'stop even when the health check cannot confirm the pid')),
+    ],
+    async run(ctx) {
+      const proxyEndpoint = process.env.NEON_HTTP_ENDPOINT || config.database.proxyEndpoint
+      const storageEndpoint = localEndpoint(process.env)
+      const logsDir = config.paths.logs
+      const force = ctx.flag('force')
+      const dryRun = ctx.dryRun
 
-async function readStorageHealth(endpoint: string): Promise<boolean> {
-  try {
-    const response = await fetch(`${endpoint}/minio/health/live`, {
-      signal: AbortSignal.timeout(1500),
-    })
-    return response.ok
-  }
-  catch {
-    return false
+      const results = [
+        await stopBackgroundService({
+          logsDir,
+          service: 'proxy',
+          force,
+          dryRun,
+          verify: async record => (await readProxyHealth(proxyEndpoint))?.pid === record.pid,
+          discover: async () => (await readProxyHealth(proxyEndpoint))?.pid,
+        }),
+        await stopBackgroundService({
+          logsDir,
+          service: 'storage',
+          force,
+          dryRun,
+          verify: async () => isSiloHealthy(storageEndpoint),
+        }),
+      ]
+
+      for (const result of results) {
+        if (result.status === 'not-owned') {
+          ctx.log.warn(
+            `${result.service} is running as pid ${result.pid ?? '?'} but devkit cannot confirm it owns it; `
+            + 'rerun with --force to stop that pid.',
+          )
+        }
+        if (result.status === 'stale')
+          ctx.log.info(`removed a stale ${result.service} pid file (pid ${result.pid ?? '?'} is gone)`)
+      }
+
+      const stopped = results
+        .filter(result => result.status === 'stopped')
+        .map(result => result.service)
+      const refused = results.some(result => result.status === 'not-owned')
+      const summary = results.map((result) => {
+        switch (result.status) {
+          case 'stopped': return `${result.service} stopped (pid ${result.pid ?? '?'})`
+          case 'would-stop': return `${result.service} would be stopped (pid ${result.pid ?? '?'})`
+          case 'not-running': return `${result.service} was not running`
+          case 'stale': return `${result.service} pid file was stale`
+          case 'not-owned': return `${result.service} is not owned by devkit (pid ${result.pid ?? '?'})`
+          default: return result.service
+        }
+      }).join(' · ')
+
+      return {
+        data: {
+          mode: isLocalMode(process.env, config.env.localFlag)
+            ? 'local'
+            : 'remote',
+          stopped,
+          results,
+        },
+        summary,
+        exitCode: refused
+          ? 1
+          : 0,
+      }
+    },
   }
 }
 
@@ -606,6 +685,7 @@ export function createDevCommands(config: DevkitConfig, options: DevCommandsOpti
       applyStrings(devProxySpec(config, strings?.commands?.proxy), strings?.commands?.proxy),
       applyStrings(devStorageSpec(config), strings?.commands?.storage),
       applyStrings(devStatusSpec(config), strings?.commands?.status),
+      applyStrings(devStopSpec(config, strings?.commands?.stop), strings?.commands?.stop),
     ],
   }
 }

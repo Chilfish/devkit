@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createLogger } from '../cli/logger'
 import { isLocalUrl } from '../shared/index'
+import { writeServicePid } from './services'
 import { readLogTail, resolveLogPath, sleep, spawnDetached } from './util'
 
 export interface ProxyHealth {
@@ -62,7 +63,8 @@ export function resolveBunBinary(): string {
   return process.env.BUN_BIN ?? 'bun'
 }
 
-async function getProxyHealth(endpoint: string): Promise<ProxyHealth | undefined> {
+/** Health document served by the background proxy; `undefined` when unreachable. */
+export async function readProxyHealth(endpoint: string): Promise<ProxyHealth | undefined> {
   try {
     const response = await fetch(new URL('/health', endpoint), {
       signal: AbortSignal.timeout(1500),
@@ -114,7 +116,7 @@ export async function ensureDevProxy(options: EnsureDevProxyOptions): Promise<vo
     return
   }
 
-  const health = await getProxyHealth(endpoint)
+  const health = await readProxyHealth(endpoint)
   if (health?.ok) {
     if (health.database === database && health.host === host) {
       log.info(`reusing running proxy (pid ${health.pid ?? '?'}, ${health.database})`)
@@ -137,19 +139,21 @@ export async function ensureDevProxy(options: EnsureDevProxyOptions): Promise<vo
     DEVKIT_PROXY_PORT: port,
   }
 
-  spawnDetached({
+  const pid = spawnDetached({
     command: bun,
     args: [entry],
     logFile,
     env,
   })
+  if (pid !== undefined)
+    writeServicePid({ logsDir: options.config.paths.logs, service: 'proxy' }, pid, bun)
   log.info(`starting development proxy (log ${join(options.config.paths.logs, 'dev-proxy.log')})`)
 
   const attempts = options.attempts ?? 50
   const interval = options.pollIntervalMs ?? 200
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     await sleep(interval)
-    const started = await getProxyHealth(endpoint)
+    const started = await readProxyHealth(endpoint)
     if (started?.ok) {
       log.info(`proxy ready (pid ${started.pid ?? '?'}): ${endpoint} -> ${started.host ?? host}/${started.database ?? database}`)
       return

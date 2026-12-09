@@ -16,6 +16,7 @@ import { existsSync, mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { AwsClient } from 'aws4fetch'
 import { createLogger } from '../cli/logger'
+import { writeServicePid } from '../local/services'
 import { commandOutput, readLogTail, resolveLogPath, sleep, spawnDetached } from '../local/util'
 import { isLocalMode, isLocalUrl, localBucket, localEndpoint } from '../shared/index'
 
@@ -128,7 +129,8 @@ export interface EnsureSiloOptions {
   attempts?: number
 }
 
-async function healthy(endpoint: string): Promise<boolean> {
+/** Liveness probe for SILO / MinIO (`/minio/health/live`). */
+export async function isSiloHealthy(endpoint: string): Promise<boolean> {
   try {
     const response = await fetch(`${endpoint}/minio/health/live`, {
       signal: AbortSignal.timeout(1500),
@@ -165,7 +167,7 @@ export async function ensureSiloRunning(options: EnsureSiloOptions): Promise<Sil
     return { started: false, endpoint, reason: 'dry-run' }
   }
 
-  if (await healthy(endpoint)) {
+  if (await isSiloHealthy(endpoint)) {
     log.info(`SILO is already running (${endpoint})`)
     await ensureLocalBucket({ credentials, endpoint, bucket, log })
     return { started: true, endpoint }
@@ -203,13 +205,15 @@ export async function ensureSiloRunning(options: EnsureSiloOptions): Promise<Sil
   ]
 
   log.info(`starting SILO (${dataDir}) ...`)
-  spawnDetached({ command: binary, args, logFile, env })
+  const pid = spawnDetached({ command: binary, args, logFile, env })
+  if (pid !== undefined)
+    writeServicePid({ logsDir: config.paths.logs, service: 'storage' }, pid, binary)
 
   const attempts = options.attempts ?? 50
   const interval = options.pollIntervalMs ?? 200
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     await sleep(interval)
-    if (await healthy(endpoint)) {
+    if (await isSiloHealthy(endpoint)) {
       log.info(`SILO ready: ${endpoint} (data ${dataDir})`)
       await ensureLocalBucket({ credentials, endpoint, bucket, log })
       return { started: true, endpoint }

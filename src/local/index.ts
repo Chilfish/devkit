@@ -107,5 +107,21 @@ export { ensureEnvFile } from './env-file'
 export type { EnsureEnvFileOptions } from './env-file'
 export { ensurePostgresRunning, resolvePostgresInstall } from './postgres'
 export type { EnsurePostgresOptions, PostgresInstall } from './postgres'
-export { ensureDevProxy, findProxyEntry, resolveBunBinary, resolveProxyEntry } from './proxy'
+export { ensureDevProxy, findProxyEntry, readProxyHealth, resolveBunBinary, resolveProxyEntry } from './proxy'
 export type { EnsureDevProxyOptions, ProxyHealth } from './proxy'
+export {
+  clearServicePid,
+  isProcessAlive,
+  readServicePid,
+  servicePidPath,
+  stopBackgroundService,
+  writeServicePid,
+} from './services'
+export type {
+  BackgroundService,
+  ServicePidContext,
+  ServicePidRecord,
+  StopServiceOptions,
+  StopServiceResult,
+  StopServiceStatus,
+} from './services'
