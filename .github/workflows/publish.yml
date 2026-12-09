@@ -53,18 +53,25 @@ jobs:
       - run: bun run check:docs
 
       - name: Publish to npm
-        run: npm publish --provenance --access public
+        run: |
+          pkg="$(node -p "require('./package.json').name")"
+          version="$(node -p "require('./package.json').version")"
+          if npm view "$pkg@$version" version > /dev/null 2>&1; then
+            echo "$pkg@$version is already published; skipping npm publish"
+            exit 0
+          fi
+          npm publish --provenance --access public
 
       - name: Verify registry
         run: |
           pkg="$(node -p "require('./package.json').name")"
           version="$(node -p "require('./package.json').version")"
-          for attempt in $(seq 1 30); do
+          for attempt in $(seq 1 60); do
             if npm view "$pkg@$version" version; then
               exit 0
             fi
             echo "registry is not serving $pkg@$version yet (attempt $attempt), retrying in 10s"
             sleep 10
           done
-          echo "$pkg@$version did not appear in the registry within 300s"
+          echo "$pkg@$version did not appear in the registry within 600s"
           exit 1
