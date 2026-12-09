@@ -4,6 +4,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## Unreleased
 
+## 0.3.0
+
 ### Added
 
 - `./cli`: interactive command picker. `buildCli` registers `interactive`; `identity.interactive` opens it on a bare invocation. Palette (subsequence filter over ids and descriptions) → generated form for required arguments and options → prints the composed command line, then runs it by re-entering `buildCli` + `runCli`. No child process, no new dependency; requires a TTY and refuses `--json` / `--no-input`.
